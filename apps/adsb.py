@@ -225,24 +225,36 @@ def cpr_global_position(even_bits: np.ndarray, odd_bits: np.ndarray,
 # --------------------------------------------------------------------------- #
 
 def decode_velocity(bits: np.ndarray) -> dict | None:
-    """Ground-speed/heading/vertical-rate from a velocity message (TC 19, subtype 1)."""
+    """Ground-speed/heading/vertical-rate from a velocity message (TC 19).
+
+    Subtypes 1 and 2 are both ground-speed reports over the same fields, but
+    subtype 1 encodes velocity in 1-kt steps and subtype 2 (supersonic) in 4-kt
+    steps. Each component is a sign bit plus a magnitude where 0 means "no
+    information" and N>=1 means value N-1; the same convention applies to the
+    vertical rate.
+    """
     me = bits[32:88]
     subtype = _bits_to_int(me[5:8])
     if subtype not in (1, 2):
         return None  # airspeed subtypes (3/4) not handled here
-    # East-west and north-south velocity components (with sign + magnitude-1).
+    resolution = 4 if subtype == 2 else 1  # kt per step
+    # East-west and north-south velocity components (sign + magnitude, 0 = N/A).
     s_ew = int(me[13])
     v_ew = _bits_to_int(me[14:24])
     s_ns = int(me[24])
     v_ns = _bits_to_int(me[25:35])
-    vx = (v_ew - 1) * (-1 if s_ew else 1)
-    vy = (v_ns - 1) * (-1 if s_ns else 1)
-    speed = float(np.hypot(vx, vy))
-    heading = float((np.degrees(np.arctan2(vx, vy))) % 360.0)
-    # Vertical rate: 9 bits, 64 ft/min steps, sign bit.
+    if v_ew == 0 or v_ns == 0:
+        speed = None
+        heading = None
+    else:
+        vx = (v_ew - 1) * resolution * (-1 if s_ew else 1)
+        vy = (v_ns - 1) * resolution * (-1 if s_ns else 1)
+        speed = float(np.hypot(vx, vy))
+        heading = float((np.degrees(np.arctan2(vx, vy))) % 360.0)
+    # Vertical rate: 9 bits, 64 ft/min steps, sign bit; raw 0 means not available.
     vr_sign = int(me[36])
     vr_raw = _bits_to_int(me[37:46])
-    vert_rate = (vr_raw - 1) * 64 * (-1 if vr_sign else 1)
+    vert_rate = None if vr_raw == 0 else (vr_raw - 1) * 64 * (-1 if vr_sign else 1)
     return {"speed_kt": speed, "heading_deg": heading, "vert_rate_fpm": vert_rate}
 
 
@@ -329,8 +341,10 @@ def find_preambles(mag: np.ndarray) -> list[int]:
     """Return candidate sample offsets where a preamble appears."""
     offsets = []
     i = 0
+    # Last offset where a full preamble + frame still fits (inclusive), so a
+    # capture that ends exactly on the final frame's last sample is still seen.
     n = mag.size - (PREAMBLE_LEN + LONG_FRAME_SAMPLES)
-    while i < n:
+    while i <= n:
         if _preamble_score(mag, i):
             offsets.append(i)
             i += PREAMBLE_LEN + LONG_FRAME_SAMPLES  # skip past this frame
@@ -350,8 +364,28 @@ def demod_bits(mag: np.ndarray, start: int, nbits: int = LONG_FRAME_BITS) -> np.
     return bits
 
 
-def process_iq(iq: np.ndarray) -> list[AdsbMessage]:
-    """Full receiver: magnitude -> preamble search -> demod -> CRC -> decode."""
+def resample_to_adsb_rate(iq: np.ndarray, fs: float) -> np.ndarray:
+    """Resample IQ to exactly 2 MS/s so a bit is exactly two samples.
+
+    The whole demodulator assumes ``SAMPLES_PER_BIT`` samples per bit at
+    ``ADSB_RATE``. A capture made at any other rate (e.g. this repo's 2.048 MS/s
+    default) must be resampled first, or every frame silently fails to decode.
+    Linear interpolation is plenty for the on/off PPM envelope.
+    """
+    if abs(fs - ADSB_RATE) < 1.0:
+        return np.asarray(iq)
+    iq = np.asarray(iq)
+    n_out = int(round(iq.size * ADSB_RATE / fs))
+    x_old = np.arange(iq.size)
+    x_new = np.linspace(0, iq.size - 1, n_out)
+    re = np.interp(x_new, x_old, iq.real)
+    im = np.interp(x_new, x_old, iq.imag)
+    return (re + 1j * im).astype(np.complex64)
+
+
+def process_iq(iq: np.ndarray, fs: float = ADSB_RATE) -> list[AdsbMessage]:
+    """Full receiver: (resample to 2 MS/s) -> magnitude -> preamble -> demod -> CRC -> decode."""
+    iq = resample_to_adsb_rate(iq, fs)
     mag = np.abs(np.asarray(iq))
     messages = []
     for off in find_preambles(mag):
@@ -375,8 +409,10 @@ def _format(msg: AdsbMessage) -> str:
         parts.append(f"cpr={'odd' if msg.cpr_format else 'even'}")
     if msg.velocity:
         v = msg.velocity
-        parts.append(f"spd={v['speed_kt']:.0f}kt hdg={v['heading_deg']:.0f} "
-                     f"vr={v['vert_rate_fpm']}fpm")
+        if v["speed_kt"] is not None:
+            parts.append(f"spd={v['speed_kt']:.0f}kt hdg={v['heading_deg']:.0f}")
+        if v["vert_rate_fpm"] is not None:
+            parts.append(f"vr={v['vert_rate_fpm']}fpm")
     return "  ".join(parts)
 
 
@@ -397,9 +433,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.file:
         from sdrkit.capture import load_cf32, load_npy
-        iq, _ = (load_npy(args.file) if args.file.endswith(".npy")
-                 else load_cf32(args.file))
-        msgs = process_iq(iq)
+        iq, meta = (load_npy(args.file) if args.file.endswith(".npy")
+                    else load_cf32(args.file))
+        # Honor the capture's real sample rate (resampled to 2 MS/s internally).
+        fs = meta.sample_rate if meta else ADSB_RATE
+        if meta and abs(fs - ADSB_RATE) >= 1.0:
+            print(f"note: capture is {fs/1e6:.3f} MS/s; resampling to "
+                  f"{ADSB_RATE/1e6:.3f} MS/s for ADS-B.")
+        msgs = process_iq(iq, fs=fs)
         print(f"Decoded {len(msgs)} valid ADS-B frame(s):")
         for m in msgs:
             print("  " + _format(m))

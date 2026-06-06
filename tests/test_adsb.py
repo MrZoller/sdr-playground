@@ -72,6 +72,25 @@ def test_velocity_decode():
     assert v["vert_rate_fpm"] == pytest.approx(-832, abs=1)
 
 
+def test_velocity_subtype2_uses_4kt_resolution():
+    """Flipping subtype 1 -> 2 quadruples the reported speed (4-kt steps)."""
+    bits = adsb.hex_to_bits(VELOCITY)
+    v1 = adsb.decode_velocity(bits)
+    bits2 = bits.copy()
+    # ME subtype is bits 38-40 (me[5:8]); set it to 2 (0b010).
+    bits2[37], bits2[38], bits2[39] = 0, 1, 0
+    v2 = adsb.decode_velocity(bits2)
+    assert v2["speed_kt"] == pytest.approx(4 * v1["speed_kt"], rel=1e-6)
+
+
+def test_velocity_zero_vertical_rate_is_none():
+    """All-zero vertical-rate field means 'not available', not a ±64 fpm climb."""
+    bits = adsb.hex_to_bits(VELOCITY).copy()
+    bits[36 + 32:46 + 32] = 0  # me[36:46] -> absolute bits 68:78
+    v = adsb.decode_velocity(bits)
+    assert v["vert_rate_fpm"] is None
+
+
 # --------------------------------------------------------------------------- #
 # DSP path: synthesize -> receive -> decode
 # --------------------------------------------------------------------------- #
@@ -100,3 +119,25 @@ def test_process_iq_rejects_noise_only():
     rng = np.random.default_rng(0)
     iq = (rng.standard_normal(8000) + 1j * rng.standard_normal(8000)).astype(np.complex64)
     assert adsb.process_iq(iq) == []
+
+
+def test_process_iq_resamples_non_2mhz_capture():
+    """A capture at a different rate decodes after internal resampling to 2 MS/s."""
+    iq = adsb.modulate_frame(POS_EVEN, pad=20)
+    # Simulate a 4 MS/s capture by holding each half-chip for two samples
+    # (a realistic flat-top envelope, not interpolated ramps).
+    cap = np.repeat(iq, 2).astype(np.complex64)
+    fs = 2 * adsb.ADSB_RATE
+    # Treated as native 2 MS/s the timing is wrong and nothing decodes...
+    assert adsb.process_iq(cap) == []
+    # ...but with the true rate it resamples to 2 MS/s and decodes.
+    msgs = adsb.process_iq(cap, fs=fs)
+    assert len(msgs) == 1 and msgs[0].icao == "40621D"
+
+
+def test_find_preambles_at_final_offset():
+    """A burst that ends exactly on the last sample (no trailing pad) is still found."""
+    iq = adsb.modulate_frame(IDENT, pad=0)
+    mag = np.abs(iq)
+    assert mag.size == adsb.PREAMBLE_LEN + adsb.LONG_FRAME_SAMPLES
+    assert adsb.find_preambles(mag) == [0]
