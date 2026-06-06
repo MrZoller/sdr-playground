@@ -45,6 +45,7 @@ dev = [
 sdr-capture = "sdrkit.capture:main"
 sdr-plot = "sdrkit.plot_capture:main"
 sdr-waterfall = "apps.waterfall:main"
+sdr-fm = "apps.fm_radio:main"
 
 [build-system]
 requires = ["setuptools>=61"]

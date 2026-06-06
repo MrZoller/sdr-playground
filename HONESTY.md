@@ -46,6 +46,33 @@ Runs against hardware *or* a `--synthetic` source. Live on-air tuning is
 _pending real hardware_; the synthetic source drives the display for
 development.
 
+## Stage 2 — Analog demodulation
+
+All demodulators are hand-rolled in `sdrkit/analog.py`; the modulators in
+`sdrkit/mod.py` provide the round-trip reference (modulation/demodulation are an
+exact inverse pair without noise). Filters and de-emphasis are pinned against
+explicit references.
+
+| Component | From scratch? | Reference | Agreement | Test |
+|---|---|---|---|---|
+| `analytic_signal` (Hilbert via FFT) | yes | `scipy.signal.hilbert` | matches to < 1e-9 (N up to 257, even & odd) | `test_demod.py::test_analytic_signal_matches_scipy_hilbert` |
+| `lowpass_taps` (windowed-sinc FIR) | yes | unity DC gain + stopband attenuation | DC gain == 1 to 1e-12; >20× stopband rejection | `::test_lowpass_has_unity_dc_gain`, `::test_lowpass_attenuates_above_cutoff` |
+| `fir_filter` | convolution (numpy.convolve) | hand-written 'same' convolution | matches to < 1e-12 | `::test_fir_filter_matches_manual_convolution` |
+| `decimate` / `decimate_multistage` | yes | anti-alias property + rate/length | low tone preserved, 20 kHz alias < 5% | `::test_decimate_preserves_low_tone_rejects_high` |
+| `fm_discriminator` | yes | `diff(unwrap(angle(x)))` | matches to < 1e-9 | `::test_fm_discriminator_matches_unwrapped_phase_diff` |
+| `fm_demod` (full chain) | yes | round-trip vs `mod.fm_modulate` | recovers message to 1e-4; audio tone within 50 Hz | `::test_fm_roundtrip_recovers_message`, `::test_fm_demod_full_chain_recovers_audio_tone` |
+| `am_demod` (envelope) | yes | round-trip vs `mod.am_modulate` | correlation with message > 0.99 | `::test_am_roundtrip_recovers_message` |
+| `ssb_demod` (product detector) | yes | round-trip vs `mod.ssb_modulate` (USB & LSB, w/ carrier offset) | recovered tone within 30 Hz | `::test_ssb_roundtrip_recovers_tone`, `::test_ssb_with_carrier_offset` |
+| `deemphasis` (one-pole IIR) | yes | `scipy.signal.lfilter` (equiv. coeffs) | matches to < 1e-9 | `::test_deemphasis_matches_scipy_lfilter` |
+
+**Acceptance (Stage 2):** listen to broadcast FM in real time.
+**Status:** `apps/fm_radio.py` implemented (live / file-replay / synthetic, with
+WAV output for verification). The synthetic WBFM path demodulates a 1 kHz + 3 kHz
+tone pair and the recovered audio's dominant bins land exactly on 1000/3000 Hz.
+Real-time on-air listening is _pending real hardware_ (this container has no
+dongle and no audio device).
+*Stretch (NOAA APT decode):* not started.
+
 ---
 
 ## Notes on the fast-path rule

@@ -20,7 +20,10 @@ written and verified — a clearly-labeled fast path for real-time performance.
   plots. On-air FM acceptance pending hardware.
 - **Stage 1 — DFT → spectrum → waterfall** ✅ from-scratch DFT verified against
   `numpy.fft` (max abs error ≈ 3.5e-11), windows, live pyqtgraph waterfall.
-- Stages 2–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+- **Stage 2 — Analog demodulation** ✅ hand-rolled FM discriminator, windowed-sinc
+  FIRs, multistage decimation, de-emphasis, AM envelope + SSB product detector —
+  each round-trip/reference verified. `sdr-fm` plays broadcast FM.
+- Stages 3–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
 
 ## Install
 
@@ -90,6 +93,11 @@ sdr-plot captures/fm.cf32 --show          # interactive window
 # Installed console script, or `python -m apps.waterfall` from the source tree.
 sdr-waterfall --freq 100.3e6 --rate 2.048e6
 sdr-waterfall --synthetic
+
+# Listen to broadcast FM (live), or replay/synthesize and save audio to WAV
+sdr-fm --freq 100.3e6 --gain 40
+sdr-fm --file captures/fm.cf32 --wav fm_audio.wav
+sdr-fm --synthetic --seconds 2 --wav tone.wav --no-audio
 ```
 
 ## Verify the from-scratch DSP
@@ -105,13 +113,16 @@ pytest -q
 ```
 sdrkit/            from-scratch library (numpy-only, import-clean)
   capture.py       librtlsdr wrapper, .cf32/.npy IQ I/O, synthetic source
-  transforms.py    naive + matrix DFT, IDFT, windows, PSD; numpy.fft fast path
+  transforms.py    naive + matrix DFT, IDFT, windows, PSD, analytic signal
+  analog.py        FM/AM/SSB demod, windowed-sinc FIRs, decimation, de-emphasis
+  mod.py           signal synthesis (FM/AM/SSB now; digital in Stage 4)
   metrics.py       SNR + verification helpers (EVM/NCD land in later stages)
   plot_capture.py  the sdr-plot quick-look tool
 apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
   waterfall.py     live pyqtgraph spectrum + waterfall
+  fm_radio.py      demodulate + play broadcast FM (sdr-fm)
 ml/                Stage 5 capstone (PyTorch)
-tests/             reference-pinned tests (DFT == FFT, I/O round-trips, …)
+tests/             reference-pinned tests (DFT == FFT, demod round-trips, …)
 captures/          gitignored raw IQ
 ```
 
