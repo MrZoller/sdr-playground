@@ -1,1 +1,119 @@
-# sdr-playground
+# sdr-playground — "DSP: Zero to Hero"
+
+A from-scratch software-defined-radio and digital-signal-processing learning
+project. The goal is comprehension: take raw IQ samples off a cheap RTL-SDR
+dongle and work all the way up to a neural-net modulation classifier, **building
+every core DSP concept by hand in numpy** before reaching for a library.
+
+> **The one rule:** implement it yourself first, then verify it against a
+> trusted reference, every time. A hand-rolled DFT must match `numpy.fft` to
+> floating-point tolerance; a hand-rolled ADS-B decoder must agree with
+> ground-truth flight data. See [`HONESTY.md`](HONESTY.md) for the ledger.
+
+Libraries are allowed only for what *isn't* the lesson: hardware I/O
+(`pyrtlsdr`), audio out, plotting/GUI, and — once a from-scratch version is
+written and verified — a clearly-labeled fast path for real-time performance.
+
+## Status
+
+- **Stage 0 — Raw IQ flowing** ✅ capture/replay (`.cf32`/`.npy`), quick-look
+  plots. On-air FM acceptance pending hardware.
+- **Stage 1 — DFT → spectrum → waterfall** ✅ from-scratch DFT verified against
+  `numpy.fft` (max abs error ≈ 3.5e-11), windows, live pyqtgraph waterfall.
+- Stages 2–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+
+## Install
+
+Uses `pyproject.toml` with a `uv`/`pip` path. The core (`sdrkit`) stays lean —
+only `numpy` + `pyrtlsdr`. Heavy GUI/ML deps live in optional extras.
+
+```bash
+# core only (lean)
+uv venv && source .venv/bin/activate
+uv pip install -e .
+
+# everything except the ML capstone (scipy, GUI, audio, pytest, matplotlib)
+uv pip install -e ".[dev]"
+
+# capstone ML stack (on the GPU box)
+uv pip install -e ".[ml]"
+```
+
+Extras: `ref` (scipy, verification only), `live` (pyqtgraph + PyQt6 +
+sounddevice), `test` (pytest), `ml` (torch), `dev` (everything but torch).
+
+## Hardware setup (NESDR SMArt HF Bundle — R820T2/RTL2832U)
+
+The core ladder (Stages 0–5) is all VHF/UHF: **leave the Ham It Up upconverter
+in passthrough and offset tuning off** — treat it as if it isn't there. Only
+switch to upconvert mode (software offset −125 MHz) for the HF stretch in
+Stage 7.
+
+**macOS (capture/dev — Mac mini M4):**
+```bash
+brew install librtlsdr
+rtl_test            # confirm the dongle enumerates before any Python
+```
+
+**Ubuntu (ML capstone box):**
+```bash
+sudo apt install rtl-sdr librtlsdr-dev
+# Blacklist the DVB-T kernel driver so it doesn't grab the dongle:
+echo 'blacklist dvb_usb_rtl28xxu' | sudo tee /etc/modprobe.d/blacklist-rtl.conf
+sudo reboot         # (or unplug/replug the dongle)
+rtl_test
+```
+
+Sample rate defaults to **2.048 MS/s** (2.56 tends to drop samples on USB 2.0).
+The NESDR SMArt's 0.5 PPM TCXO means you can usually run with little/no PPM
+correction — pass `--ppm` if you measure an offset.
+
+> This repo's dev/CI container has **no dongle**. Every tool accepts a
+> `--synthetic` path that fabricates IQ (a tone + AWGN) so the whole pipeline —
+> capture I/O, DFT, plots, waterfall — is exercisable and tested without
+> hardware.
+
+## Quickstart
+
+```bash
+# Capture 2 s of broadcast FM to disk (.cf32 + self-describing .json sidecar)
+sdr-capture --freq 100.3e6 --rate 2.048e6 --gain auto --seconds 2 captures/fm.cf32
+
+# No dongle? Synthesize a tone instead:
+sdr-capture --synthetic --seconds 1 captures/synthetic_tone.cf32
+
+# Quick-look: I/Q vs time, complex-plane cloud, and spectrum
+sdr-plot captures/fm.cf32                 # writes captures/fm.png
+sdr-plot captures/fm.cf32 --show          # interactive window
+
+# Live spectrum + waterfall (tune with --freq; --synthetic for no hardware)
+# Installed console script, or `python -m apps.waterfall` from the source tree.
+sdr-waterfall --freq 100.3e6 --rate 2.048e6
+sdr-waterfall --synthetic
+```
+
+## Verify the from-scratch DSP
+
+```bash
+pytest -q
+# prints, e.g.:
+#   [HONESTY] dft vs numpy.fft: max_abs_error=3.488e-11  rel_error=2.871e-13
+```
+
+## Layout
+
+```
+sdrkit/            from-scratch library (numpy-only, import-clean)
+  capture.py       librtlsdr wrapper, .cf32/.npy IQ I/O, synthetic source
+  transforms.py    naive + matrix DFT, IDFT, windows, PSD; numpy.fft fast path
+  metrics.py       SNR + verification helpers (EVM/NCD land in later stages)
+  plot_capture.py  the sdr-plot quick-look tool
+apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
+  waterfall.py     live pyqtgraph spectrum + waterfall
+ml/                Stage 5 capstone (PyTorch)
+tests/             reference-pinned tests (DFT == FFT, I/O round-trips, …)
+captures/          gitignored raw IQ
+```
+
+See [`PROMPT.md`](PROMPT.md) for the full milestone ladder and project rules,
+and [`HONESTY.md`](HONESTY.md) for the from-scratch / verified-against ledger.

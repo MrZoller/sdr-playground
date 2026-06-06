@@ -1,0 +1,39 @@
+# Raw IQ captures — large binary, never committed (keep the dir via .gitkeep).
+captures/*
+!captures/.gitkeep
+
+# Generated quick-look plots.
+*.png
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# uv
+.uv/
+
+# Test / tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Notebooks scratch
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+
+# ML artifacts (Stage 5+)
+*.pt
+*.pth
+*.ckpt
+runs/
