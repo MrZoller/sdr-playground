@@ -73,6 +73,43 @@ Real-time on-air listening is _pending real hardware_ (this container has no
 dongle and no audio device).
 *Stretch (NOAA APT decode):* not started.
 
+## Stage 3 — Digital demodulation + first real decode
+
+Digital receiver building blocks in `sdrkit/digital.py`, verified by round-trip
+(modulate known bits with `mod.py`, impair, recover, check SER -> 0). The ADS-B
+decoder in `apps/adsb.py` is pinned against published Mode S reference messages.
+
+### Digital DSP core
+
+| Component | From scratch? | Reference | Agreement | Test |
+|---|---|---|---|---|
+| `rrc_taps` (root-raised-cosine) | yes | symmetry, unit energy, ISI-free cascade | RRC*RRC < 0.02 at nonzero symbol instants; unit peak | `test_digital.py::test_rrc_*` |
+| `matched_filter` + pulse shaping | yes | exact round-trip (no impairment) | BER == 0 for BPSK & QPSK | `::test_matched_filter_roundtrip_exact` |
+| `costas_loop` (carrier recovery) | yes | round-trip with CFO + AWGN | SER < 0.01 (BPSK @20 dB, QPSK @25 dB) | `::test_costas_*` |
+| `gardner_recovery` (timing) | yes | round-trip with fractional delay | SER < 0.02 (BPSK @25 dB) | `::test_gardner_*` |
+| `mueller_muller_recovery` (timing) | yes | round-trip with fractional delay | SER < 0.02 (QPSK @30 dB) | `::test_mueller_muller_*` |
+| `slice_bpsk` / `slice_qpsk` | yes | bit round-trip through the mapper | exact | `::test_slice_*` |
+
+### ADS-B decoder
+
+| Component | From scratch? | Reference | Agreement | Test |
+|---|---|---|---|---|
+| `crc24` (Mode S CRC) | yes | 4 published DF17 frames | remainder == 0 on all; nonzero on 1-bit corruption | `test_adsb.py::test_crc_*` |
+| `icao_address` | yes | known ICAOs | 4840D6 / 40621D / 485020 exact | `::test_downlink_format_and_icao` |
+| `decode_callsign` | yes | known ident msg | "KLM1023" exact | `::test_identification_callsign` |
+| `decode_altitude` | yes | known position msg | 38000 ft exact | `::test_airborne_altitude` |
+| `cpr_global_position` | yes | published even/odd pair | (52.2572, 3.91937) to 1e-3 | `::test_cpr_global_position` |
+| `decode_velocity` | yes | published velocity msg | 159 kt / 182.88° / -832 fpm | `::test_velocity_decode` |
+| PPM signal path (preamble detect, demod) | yes | synthesize -> receive round-trip | recovers exact hex; rejects noise | `::test_demod_*`, `::test_process_iq_*` |
+
+**Acceptance (Stage 3):** decode live aircraft and cross-check tail numbers /
+positions against FlightRadar24.
+**Status:** decoder complete and verified against published ground-truth
+messages (CRC, ICAO, callsign, altitude, CPR position, velocity) and a
+synthesize->decode DSP loop. Live on-air decoding + FlightRadar24 cross-check is
+_pending real hardware_ (this container has no 1090 MHz front end).
+*Stretch (POCSAG/AIS):* not started.
+
 ---
 
 ## Notes on the fast-path rule

@@ -23,7 +23,11 @@ written and verified — a clearly-labeled fast path for real-time performance.
 - **Stage 2 — Analog demodulation** ✅ hand-rolled FM discriminator, windowed-sinc
   FIRs, multistage decimation, de-emphasis, AM envelope + SSB product detector —
   each round-trip/reference verified. `sdr-fm` plays broadcast FM.
-- Stages 3–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+- **Stage 3 — Digital demod + first real decode** ✅ RRC matched filter, Costas
+  carrier recovery, Gardner/Mueller–Müller timing recovery, and a from-scratch
+  ADS-B decoder (`sdr-adsb`) verified against published Mode S messages (CRC,
+  ICAO, callsign, altitude, CPR position, velocity).
+- Stages 4–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
 
 ## Install
 
@@ -98,6 +102,11 @@ sdr-waterfall --synthetic
 sdr-fm --freq 100.3e6 --gain 40
 sdr-fm --file captures/fm.cf32 --wav fm_audio.wav
 sdr-fm --synthetic --seconds 2 --wav tone.wav --no-audio
+
+# Decode ADS-B aircraft: live on 1090 MHz, from a capture, or a single hex msg
+sdr-adsb --gain 40                                   # live, cross-check on FlightRadar24
+sdr-adsb --file captures/adsb.cf32
+sdr-adsb --decode-hex 8D4840D6202CC371C32CE0576098   # -> KLM1023
 ```
 
 ## Verify the from-scratch DSP
@@ -115,12 +124,14 @@ sdrkit/            from-scratch library (numpy-only, import-clean)
   capture.py       librtlsdr wrapper, .cf32/.npy IQ I/O, synthetic source
   transforms.py    naive + matrix DFT, IDFT, windows, PSD, analytic signal
   analog.py        FM/AM/SSB demod, windowed-sinc FIRs, decimation, de-emphasis
-  mod.py           signal synthesis (FM/AM/SSB now; digital in Stage 4)
-  metrics.py       SNR + verification helpers (EVM/NCD land in later stages)
+  digital.py       RRC matched filter, Costas + Gardner/M&M recovery, slicers
+  mod.py           signal synthesis (FM/AM/SSB + BPSK/QPSK pulse shaping)
+  metrics.py       SNR, BER/SER + verification helpers (EVM/NCD land later)
   plot_capture.py  the sdr-plot quick-look tool
 apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
   waterfall.py     live pyqtgraph spectrum + waterfall
   fm_radio.py      demodulate + play broadcast FM (sdr-fm)
+  adsb.py          decode ADS-B aircraft at 1090 MHz (sdr-adsb)
 ml/                Stage 5 capstone (PyTorch)
 tests/             reference-pinned tests (DFT == FFT, demod round-trips, …)
 captures/          gitignored raw IQ
