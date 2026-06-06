@@ -43,6 +43,7 @@ __all__ = [
     "rectangular",
     "fftshift_freqs",
     "psd",
+    "analytic_signal",
 ]
 
 
@@ -240,3 +241,42 @@ def psd(
     power_db = 10.0 * np.log10(power + 1e-20)
 
     return fftshift_freqs(N, fs), np.fft.fftshift(power_db)
+
+
+# --------------------------------------------------------------------------- #
+# Analytic signal (Hilbert transform) -- from scratch via the FFT
+# --------------------------------------------------------------------------- #
+
+def analytic_signal(x: np.ndarray) -> np.ndarray:
+    """Analytic signal of a real sequence, x_a = x + j * Hilbert(x).
+
+    Built from the frequency-domain definition rather than calling
+    ``scipy.signal.hilbert`` (which is the reference we pin it against): the
+    analytic signal is the one whose spectrum keeps the positive frequencies,
+    zeros the negatives, and leaves DC/Nyquist alone. Concretely, take the FFT,
+    multiply by
+
+        h[0]      = 1            (DC)
+        h[N/2]    = 1            (Nyquist, even N only)
+        h[1..N/2-1] = 2          (positive freqs, doubled)
+        h[rest]   = 0            (negative freqs, killed)
+
+    and inverse-transform. The result's real part is the original signal and its
+    imaginary part is the Hilbert transform (a 90-degree phase shift of every
+    component). This is exactly how we'll synthesize single-sideband signals in
+    mod.py: the SSB complex baseband of a message m is just analytic_signal(m).
+    """
+    x = np.asarray(x)
+    if np.iscomplexobj(x):
+        raise ValueError("analytic_signal expects a real input sequence")
+    N = x.shape[0]
+    X = np.fft.fft(x)
+    h = np.zeros(N)
+    if N % 2 == 0:
+        h[0] = 1.0
+        h[N // 2] = 1.0
+        h[1 : N // 2] = 2.0
+    else:
+        h[0] = 1.0
+        h[1 : (N + 1) // 2] = 2.0
+    return np.fft.ifft(X * h)
