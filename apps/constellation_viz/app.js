@@ -62,7 +62,18 @@ function runPipeline() {
   const txSyms = dsp.mapSymbols(scheme, bits);
   const taps = dsp.rrcTaps(beta, sps, SPAN);
   const shaped = dsp.pulseShape(txSyms, sps, taps);
-  const noisy = dsp.addAwgn(shaped, snrDb, rng);
+
+  // Define SNR as the post-matched-filter symbol SNR (Es/N0), independent of
+  // oversampling. With unit-energy TX+RX RRC, the MF output symbol has power Es
+  // and noise variance equal to the per-sample noise power, so setting the
+  // per-sample noise power to Es / 10^(snr/10) yields exactly that SNR for any
+  // samples/symbol. (Deriving noise from the zero-stuffed sample power would
+  // instead make the constellation cleaner as sps grows.)
+  let es = 0;
+  for (let k = 0; k < txSyms.re.length; k++) es += txSyms.re[k] ** 2 + txSyms.im[k] ** 2;
+  es /= txSyms.re.length;
+  const noisePower = es / Math.pow(10, snrDb / 10);
+  const noisy = dsp.addAwgnPower(shaped, noisePower, rng);
   const mf = dsp.matchedFilter(noisy, taps);
 
   // Combined TX+RX RRC group delay is (len(taps)-1); symbols every sps samples.

@@ -160,13 +160,13 @@ function gaussian(rng) {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-// Add complex AWGN at a target SNR (dB) relative to the signal's power.
-export function addAwgn(sig, snrDb, rng) {
-  let p = 0;
-  for (let i = 0; i < sig.re.length; i++) p += sig.re[i] ** 2 + sig.im[i] ** 2;
-  p /= sig.re.length;
-  const noiseP = p / Math.pow(10, snrDb / 10);
-  const sigma = Math.sqrt(noiseP / 2);
+// Add complex AWGN of a given total per-sample power (variance), split evenly
+// across I and Q. This is the primitive; addAwgn derives the power from a
+// target SNR relative to the signal, while callers that need an SNR defined at
+// a specific point in the chain (e.g. post-matched-filter Es/N0) compute the
+// power themselves and call this directly.
+export function addAwgnPower(sig, noisePower, rng) {
+  const sigma = Math.sqrt(noisePower / 2);
   const re = new Float64Array(sig.re.length);
   const im = new Float64Array(sig.im.length);
   for (let i = 0; i < sig.re.length; i++) {
@@ -174,6 +174,14 @@ export function addAwgn(sig, snrDb, rng) {
     im[i] = sig.im[i] + sigma * gaussian(rng);
   }
   return { re, im };
+}
+
+// Add complex AWGN at a target SNR (dB) relative to the signal's power.
+export function addAwgn(sig, snrDb, rng) {
+  let p = 0;
+  for (let i = 0; i < sig.re.length; i++) p += sig.re[i] ** 2 + sig.im[i] ** 2;
+  p /= sig.re.length;
+  return addAwgnPower(sig, p / Math.pow(10, snrDb / 10), rng);
 }
 
 // Linear interpolation at a fractional sample index.
