@@ -79,11 +79,14 @@ function runPipeline() {
     const s = dsp.interpAt(mf, idx);
     rx.re[k] = s.re; rx.im[k] = s.im;
     if (k >= guard && k < nSym - guard) {
-      const ip = ideal[nearest(s, ideal)];
-      errPow += (s.re - ip.re) ** 2 + (s.im - ip.im) ** 2;
-      refPow += ip.re ** 2 + ip.im ** 2;
-      // Symbol error: decided point vs the transmitted symbol's point.
+      // Data-aided EVM: measure error against the *transmitted* symbol, not the
+      // nearest decided point. Otherwise a symbol pushed across a decision
+      // boundary would look like a small error to the wrong point, hiding the
+      // degradation this visualizer exists to show.
       const txPoint = { re: txSyms.re[k], im: txSyms.im[k] };
+      errPow += (s.re - txPoint.re) ** 2 + (s.im - txPoint.im) ** 2;
+      refPow += txPoint.re ** 2 + txPoint.im ** 2;
+      // Symbol error: decided point vs the transmitted symbol's point.
       if (nearest(s, ideal) !== nearest(txPoint, ideal)) symErrors++;
       counted++;
     }
