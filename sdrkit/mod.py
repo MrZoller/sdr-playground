@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .digital import rrc_taps
 from .transforms import analytic_signal
 
 __all__ = [
@@ -27,6 +28,13 @@ __all__ = [
     "am_modulate",
     "ssb_modulate",
     "add_awgn",
+    "bits_to_bpsk",
+    "bits_to_qpsk",
+    "pulse_shape",
+    "bpsk_modulate",
+    "qpsk_modulate",
+    "apply_cfo",
+    "fractional_delay",
 ]
 
 
@@ -121,3 +129,88 @@ def add_awgn(x: np.ndarray, snr_db: float, seed: int | None = None) -> np.ndarra
         rng.standard_normal(x.shape) + 1j * rng.standard_normal(x.shape)
     )
     return (x + noise).astype(np.complex64)
+
+
+# --------------------------------------------------------------------------- #
+# Digital modulation (Stage 3/4): bit -> symbol mapping + RRC pulse shaping
+# --------------------------------------------------------------------------- #
+
+def bits_to_bpsk(bits: np.ndarray) -> np.ndarray:
+    """Map bits to BPSK symbols: 1 -> +1, 0 -> -1."""
+    bits = np.asarray(bits).astype(int)
+    return (2 * bits - 1).astype(np.complex128)
+
+
+def bits_to_qpsk(bits: np.ndarray) -> np.ndarray:
+    """Map bit pairs to Gray-coded QPSK symbols on the unit circle.
+
+    Pair (b0, b1) -> ((1-2*b0) + j*(1-2*b1)) / sqrt(2). Gray coding means
+    adjacent constellation points differ in one bit, so the dominant (nearest-
+    neighbor) symbol errors cost only one bit. Matches ``digital.slice_qpsk``.
+    """
+    bits = np.asarray(bits).astype(int)
+    if bits.size % 2 != 0:
+        raise ValueError("QPSK needs an even number of bits")
+    b0 = bits[0::2]
+    b1 = bits[1::2]
+    return ((1 - 2 * b0) + 1j * (1 - 2 * b1)) / np.sqrt(2.0)
+
+
+def pulse_shape(symbols: np.ndarray, sps: int, taps: np.ndarray) -> np.ndarray:
+    """Upsample symbols by ``sps`` (zero-stuffing) and apply the pulse filter.
+
+    Inserting sps-1 zeros between symbols puts a symbol every sps samples; the
+    RRC then interpolates them into a smooth, band-limited waveform. This is the
+    transmit half of the matched-filter pair.
+    """
+    symbols = np.asarray(symbols, dtype=np.complex128)
+    up = np.zeros(symbols.size * sps, dtype=np.complex128)
+    up[::sps] = symbols
+    return np.convolve(up, taps, mode="full")
+
+
+def bpsk_modulate(bits: np.ndarray, sps: int = 8, beta: float = 0.35,
+                  span_syms: int = 8) -> np.ndarray:
+    """BPSK transmitter: bits -> symbols -> RRC pulse-shaped baseband."""
+    taps = rrc_taps(beta, sps, span_syms)
+    return pulse_shape(bits_to_bpsk(bits), sps, taps).astype(np.complex64)
+
+
+def qpsk_modulate(bits: np.ndarray, sps: int = 8, beta: float = 0.35,
+                  span_syms: int = 8) -> np.ndarray:
+    """QPSK transmitter: bit pairs -> Gray symbols -> RRC pulse-shaped baseband."""
+    taps = rrc_taps(beta, sps, span_syms)
+    return pulse_shape(bits_to_qpsk(bits), sps, taps).astype(np.complex64)
+
+
+# --------------------------------------------------------------------------- #
+# Channel impairments (for exercising the recovery loops)
+# --------------------------------------------------------------------------- #
+
+def apply_cfo(x: np.ndarray, cfo_cycles_per_sample: float,
+              phase0: float = 0.0) -> np.ndarray:
+    """Apply a carrier frequency offset (and optional phase) to a signal."""
+    x = np.asarray(x, dtype=np.complex128)
+    n = np.arange(x.size)
+    return (x * np.exp(1j * (2 * np.pi * cfo_cycles_per_sample * n + phase0)))
+
+
+def fractional_delay(x: np.ndarray, delay: float) -> np.ndarray:
+    """Delay a signal by a fractional number of samples via a sinc interpolant.
+
+    Used to give the timing-recovery loops a non-integer sampling offset to lock
+    onto. Implemented as a windowed-sinc fractional-delay FIR so the band-limited
+    waveform is resampled accurately (not just linearly).
+    """
+    x = np.asarray(x, dtype=np.complex128)
+    n_int = int(np.floor(delay))
+    frac = delay - n_int
+    # Windowed-sinc fractional-delay filter centered on the fractional part.
+    L = 21
+    k = np.arange(-L // 2 + 1, L // 2 + 1)
+    h = np.sinc(k - frac) * np.hamming(L)
+    h /= np.sum(h)
+    y = np.convolve(x, h, mode="same")
+    if n_int > 0:
+        y = np.concatenate([np.zeros(n_int, dtype=np.complex128), y])[: x.size]
+    return y
