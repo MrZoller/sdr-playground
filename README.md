@@ -87,8 +87,9 @@ sdr-plot captures/fm.cf32                 # writes captures/fm.png
 sdr-plot captures/fm.cf32 --show          # interactive window
 
 # Live spectrum + waterfall (tune with --freq; --synthetic for no hardware)
-python -m apps.waterfall --freq 100.3e6 --rate 2.048e6
-python -m apps.waterfall --synthetic
+# Installed console script, or `python -m apps.waterfall` from the source tree.
+sdr-waterfall --freq 100.3e6 --rate 2.048e6
+sdr-waterfall --synthetic
 ```
 
 ## Verify the from-scratch DSP

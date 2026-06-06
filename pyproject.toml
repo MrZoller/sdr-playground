@@ -44,13 +44,17 @@ dev = [
 [project.scripts]
 sdr-capture = "sdrkit.capture:main"
 sdr-plot = "sdrkit.plot_capture:main"
+sdr-waterfall = "apps.waterfall:main"
 
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
+# sdrkit is the lean, numpy-only core; apps/ holds the GUI/hardware deliverables
+# (heavier deps, imported lazily). Both are packaged so an installed wheel can
+# run the apps without launching from the source tree.
 [tool.setuptools]
-packages = ["sdrkit"]
+packages = ["sdrkit", "apps"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
