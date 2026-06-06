@@ -1,0 +1,57 @@
+[project]
+name = "sdr-playground"
+version = "0.1.0"
+description = "From-scratch SDR/DSP learning project: raw IQ to a neural modulation classifier."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "sdr-playground" }]
+
+# Core runtime: numpy is the DSP workhorse; pyrtlsdr is hardware I/O (not a "lesson").
+dependencies = [
+    "numpy>=1.24",
+    "pyrtlsdr>=0.3.0",
+]
+
+[project.optional-dependencies]
+# Reference/verification only. scipy is NEVER used to implement a lesson;
+# it only ever appears in tests or as a clearly-labeled "fast path" baseline.
+ref = ["scipy>=1.10"]
+
+# Live interactive tooling: real-time waterfall + audio out.
+live = [
+    "pyqtgraph>=0.13",
+    "PyQt6>=6.5",
+    "sounddevice>=0.4",
+]
+
+# Test harness.
+test = ["pytest>=7.0"]
+
+# Capstone ML stack — kept out of the lean Mac mini install on purpose.
+ml = ["torch>=2.0"]
+
+# Convenience: everything except the heavy ML stack.
+dev = [
+    "scipy>=1.10",
+    "pyqtgraph>=0.13",
+    "PyQt6>=6.5",
+    "sounddevice>=0.4",
+    "pytest>=7.0",
+    "matplotlib>=3.7",
+]
+
+[project.scripts]
+sdr-capture = "sdrkit.capture:main"
+sdr-plot = "sdrkit.plot_capture:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["sdrkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
