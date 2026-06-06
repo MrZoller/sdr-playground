@@ -69,10 +69,20 @@ def fir_filter(x: np.ndarray, taps: np.ndarray) -> np.ndarray:
     numpy.convolve do the arithmetic (that's not the lesson -- the filter
     *design* above is), and the test pins this against a hand-written
     convolution to be sure 'same' alignment is what we think it is.
+
+    We slice the 'full' convolution by hand rather than using mode='same':
+    numpy's 'same' returns ``max(len(x), len(taps))`` samples, so a block
+    shorter than the tap vector (a tiny capture, or the last streaming block)
+    would come back *longer* than the input and throw off downstream duration
+    bookkeeping. For a linear-phase (symmetric) FIR the group delay is
+    ``(numtaps-1)/2`` samples, so taking ``len(x)`` samples starting at that
+    offset both compensates the delay and guarantees one output per input.
     """
     x = np.asarray(x)
     taps = np.asarray(taps)
-    return np.convolve(x, taps, mode="same")
+    full = np.convolve(x, taps, mode="full")
+    start = (taps.size - 1) // 2
+    return full[start:start + x.size]
 
 
 def decimate(x: np.ndarray, factor: int, fs: float,
@@ -195,7 +205,14 @@ def am_demod(iq: np.ndarray, fs: float | None = None,
     iq = np.asarray(iq)
     env = np.abs(iq)
     if fs is not None and audio_rate is not None and audio_rate < fs:
-        factor = int(round(fs / audio_rate))
+        ratio = fs / audio_rate
+        if abs(ratio - round(ratio)) > 1e-6:
+            raise ValueError(
+                f"fs/audio_rate must be an integer for decimation; "
+                f"{fs}/{audio_rate} = {ratio:.3f}. Rounding would silently "
+                "return audio at a different rate than requested."
+            )
+        factor = int(round(ratio))
         env, _ = decimate_multistage(env, _factorize_decimation(factor), fs)
     return env - np.mean(env)
 

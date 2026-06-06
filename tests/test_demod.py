@@ -57,6 +57,14 @@ def test_fir_filter_matches_manual_convolution():
     assert np.allclose(analog.fir_filter(x, taps), manual_same, atol=1e-12)
 
 
+def test_fir_filter_preserves_length_for_short_input():
+    """Output length == input length even when the input is shorter than taps."""
+    taps = analog.lowpass_taps(1000, fs=48000, numtaps=129)
+    for n in (1, 10, 64, 128, 200):
+        x = np.random.default_rng(n).standard_normal(n)
+        assert analog.fir_filter(x, taps).size == n
+
+
 def test_lowpass_has_unity_dc_gain():
     taps = analog.lowpass_taps(1000, fs=48000, numtaps=65)
     assert abs(np.sum(taps) - 1.0) < 1e-12  # DC gain == sum of taps
@@ -153,6 +161,19 @@ def test_am_roundtrip_recovers_message():
     msg_norm = (msg - msg.mean()) / np.std(msg)
     corr = float(np.mean(rec_norm * msg_norm))
     assert corr > 0.99
+
+
+def test_am_demod_rejects_non_integer_decimation():
+    """A non-dividing audio rate raises rather than silently changing the rate."""
+    iq = mod.am_modulate(np.zeros(1000), fs=96000, depth=0.5)
+    with pytest.raises(ValueError):
+        analog.am_demod(iq, fs=96000, audio_rate=44100)
+
+
+def test_am_demod_integer_decimation_ok():
+    iq = mod.am_modulate(np.zeros(9600), fs=96000, depth=0.5)
+    out = analog.am_demod(iq, fs=96000, audio_rate=32000)  # 3x, integer
+    assert abs(out.size - 9600 // 3) <= 1
 
 
 # --------------------------------------------------------------------------- #
