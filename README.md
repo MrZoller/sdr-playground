@@ -27,7 +27,11 @@ written and verified — a clearly-labeled fast path for real-time performance.
   carrier recovery, Gardner/Mueller–Müller timing recovery, and a from-scratch
   ADS-B decoder (`sdr-adsb`) verified against published Mode S messages (CRC,
   ICAO, callsign, altitude, CPR position, velocity).
-- Stages 4–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+- **Stage 4 — Constellation & eye-diagram visualizer** ✅ interactive web app
+  (`sdr-constellation`): BPSK/QPSK/16-QAM with SNR / timing-error / roll-off
+  sliders, live EVM. The browser DSP is a port of the numpy code, pinned to it
+  by golden vectors (node + pytest verified).
+- Stages 5–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
 
 ## Install
 
@@ -107,6 +111,9 @@ sdr-fm --synthetic --seconds 2 --wav tone.wav --no-audio
 sdr-adsb --gain 40                                   # live, cross-check on FlightRadar24
 sdr-adsb --file captures/adsb.cf32
 sdr-adsb --decode-hex 8D4840D6202CC371C32CE0576098   # -> KLM1023
+
+# Interactive constellation & eye-diagram visualizer (opens in a browser)
+sdr-constellation                                    # serves apps/constellation_viz/
 ```
 
 ## Verify the from-scratch DSP
@@ -132,6 +139,7 @@ apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
   waterfall.py     live pyqtgraph spectrum + waterfall
   fm_radio.py      demodulate + play broadcast FM (sdr-fm)
   adsb.py          decode ADS-B aircraft at 1090 MHz (sdr-adsb)
+  constellation_viz/  interactive web app: constellation + eye (sdr-constellation)
 ml/                Stage 5 capstone (PyTorch)
 tests/             reference-pinned tests (DFT == FFT, demod round-trips, …)
 captures/          gitignored raw IQ

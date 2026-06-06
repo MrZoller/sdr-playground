@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Constellation &amp; Eye Diagram — sdr-playground</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>Constellation &amp; Eye Diagram</h1>
+    <p class="subtitle">
+      Watch a digital signal degrade in real time. Adjust SNR, timing error and
+      pulse shaping, and see the constellation clusters smear and the eye close.
+      The DSP runs from scratch in your browser —
+      <span id="verify-badge" class="badge badge-pending" title="checking against numpy reference…">
+        verifying…
+      </span>
+    </p>
+  </header>
+
+  <main>
+    <section class="controls">
+      <div class="control">
+        <label>Modulation</label>
+        <div class="seg" id="scheme">
+          <button data-scheme="bpsk">BPSK</button>
+          <button data-scheme="qpsk" class="active">QPSK</button>
+          <button data-scheme="qam16">16-QAM</button>
+        </div>
+      </div>
+
+      <div class="control">
+        <label>SNR <span class="val" id="snr-val">20 dB</span></label>
+        <input type="range" id="snr" min="-5" max="40" value="20" step="0.5" />
+        <span class="hint">noise power vs signal</span>
+      </div>
+
+      <div class="control">
+        <label>Timing error <span class="val" id="timing-val">0.00 sym</span></label>
+        <input type="range" id="timing" min="-0.5" max="0.5" value="0" step="0.01" />
+        <span class="hint">sampling-instant offset (fraction of a symbol)</span>
+      </div>
+
+      <div class="control">
+        <label>Roll-off β <span class="val" id="beta-val">0.35</span></label>
+        <input type="range" id="beta" min="0.05" max="1" value="0.35" step="0.05" />
+        <span class="hint">RRC excess bandwidth</span>
+      </div>
+
+      <div class="control">
+        <label>Samples / symbol <span class="val" id="sps-val">8</span></label>
+        <input type="range" id="sps" min="4" max="16" value="8" step="1" />
+        <span class="hint">oversampling</span>
+      </div>
+
+      <div class="readouts">
+        <div class="readout"><span class="rlabel">EVM</span><span id="evm" class="rval">—</span></div>
+        <div class="readout"><span class="rlabel">Symbol errors</span><span id="ser" class="rval">—</span></div>
+        <button id="regen" class="ghost">↻ new bits</button>
+      </div>
+    </section>
+
+    <section class="plots">
+      <figure>
+        <figcaption>Constellation <small>received symbols vs ideal points</small></figcaption>
+        <canvas id="constellation" width="460" height="460"></canvas>
+      </figure>
+      <figure>
+        <figcaption>Eye diagram <small>in-phase, two symbols wide</small></figcaption>
+        <canvas id="eye" width="460" height="460"></canvas>
+      </figure>
+    </section>
+  </main>
+
+  <footer>
+    <p>
+      Part of <strong>sdr-playground</strong>, Stage 4. The browser DSP is a port
+      of the numpy code in <code>sdrkit/mod.py</code> &amp; <code>digital.py</code>,
+      pinned to it by <code>golden.json</code> — see the verification badge above.
+    </p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

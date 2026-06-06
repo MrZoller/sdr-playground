@@ -47,6 +47,7 @@ sdr-plot = "sdrkit.plot_capture:main"
 sdr-waterfall = "apps.waterfall:main"
 sdr-fm = "apps.fm_radio:main"
 sdr-adsb = "apps.adsb:main"
+sdr-constellation = "apps.constellation_viz:main"
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -56,7 +57,12 @@ build-backend = "setuptools.build_meta"
 # (heavier deps, imported lazily). Both are packaged so an installed wheel can
 # run the apps without launching from the source tree.
 [tool.setuptools]
-packages = ["sdrkit", "apps"]
+packages = ["sdrkit", "apps", "apps.constellation_viz"]
+
+# Ship the static web artifact (HTML/CSS/JS + numpy golden vectors) so the
+# installed `sdr-constellation` server has files to serve.
+[tool.setuptools.package-data]
+"apps.constellation_viz" = ["*.html", "*.css", "*.js", "*.mjs", "*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

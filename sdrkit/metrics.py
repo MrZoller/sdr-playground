@@ -24,6 +24,7 @@ __all__ = [
     "bit_error_rate",
     "align_symbols",
     "symbol_error_rate",
+    "evm",
 ]
 
 
@@ -151,3 +152,22 @@ def symbol_error_rate(rx: np.ndarray, tx: np.ndarray) -> float:
     if np.max(np.abs(tx.imag)) > 0.1 * scale:
         err = err | (np.sign(rx.imag) != np.sign(tx.imag))
     return float(np.mean(err))
+
+
+def evm(rx: np.ndarray, reference: np.ndarray) -> float:
+    """Error Vector Magnitude (%) of received symbols against a reference.
+
+    EVM is the RMS distance from each received symbol to where it should be,
+    normalized by the reference's RMS magnitude -- the standard scalar summary
+    of constellation quality. ``reference`` is the ideal symbol stream (the
+    transmitted symbols, or the nearest constellation points for a blind
+    estimate).
+    """
+    rx = np.asarray(rx, dtype=np.complex128)
+    reference = np.asarray(reference, dtype=np.complex128)
+    n = min(rx.size, reference.size)
+    if n == 0:
+        return 0.0
+    err_power = np.mean(np.abs(rx[:n] - reference[:n]) ** 2)
+    ref_power = np.mean(np.abs(reference[:n]) ** 2)
+    return float(100.0 * np.sqrt(err_power / (ref_power + 1e-20)))
