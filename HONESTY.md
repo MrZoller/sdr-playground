@@ -162,6 +162,34 @@ is QAM16↔QPSK (the densest constellation, hardest at low SNR). RadioML
 training/eval and classification of self-captured signals are _pending_ the
 Legion GPU box + a dongle (loader implemented; not run here).
 
+## Stage 6 — Compression-based baseline (research thread)
+
+Normalized Compression Distance lives in `sdrkit/metrics.py` (stdlib compressors
+only, no heavy deps); `ml/ncd_baseline.py` builds a torch-free NCD k-NN
+classifier and races it against the Stage 5 CNN on the same synthetic data.
+
+| Component | From scratch? | Reference / check | Result | Test |
+|---|---|---|---|---|
+| `compressed_size`, `ncd` | yes (zlib/bz2/lzma) | defining properties | identity < 0.2, unrelated ~1, ~symmetric | `test_ncd.py::test_ncd_*`, `::test_compressed_size_*` |
+| `frame_to_bytes` (int8 quantize) | yes | byte length | 2N bytes (I/Q int8) | `::test_frame_to_bytes_length` |
+| `NCDClassifier` (k-NN) | yes | beats chance on distinct classes | 100% on 3 easy classes @ high SNR | `::test_ncd_classifier_beats_chance_on_easy_classes` |
+
+**The open question — how far does "compression as similarity" get on RF vs. a
+learned model?** Measured head-to-head on 6 classes, SNR -6..18 dB:
+
+| Classifier | Overall accuracy |
+|---|---|
+| NCD k-NN (zlib, k=3) | **~0.36** |
+| CNN (Stage 5) | **~0.88** |
+
+NCD lands well above chance (1/6 ≈ 0.17) and its accuracy trends upward with
+SNR, so the compressor genuinely picks up modulation structure (especially
+digital-vs-analog compressibility) -- but the learned model wins decisively, and
+NCD is noisy on the short 128-sample frames (only ~256 bytes for the compressor
+to work with). Reproduce the race figure with `python -m ml.ncd_baseline
+--cnn-checkpoint runs/cnn.pt`.
+**Status:** complete and verified.
+
 ---
 
 ## Notes on the fast-path rule

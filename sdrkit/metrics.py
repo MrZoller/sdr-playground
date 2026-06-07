@@ -12,6 +12,10 @@ are how that number gets produced.
 
 from __future__ import annotations
 
+import bz2
+import lzma
+import zlib
+
 import numpy as np
 
 __all__ = [
@@ -25,6 +29,8 @@ __all__ = [
     "align_symbols",
     "symbol_error_rate",
     "evm",
+    "compressed_size",
+    "ncd",
 ]
 
 
@@ -171,3 +177,47 @@ def evm(rx: np.ndarray, reference: np.ndarray) -> float:
     err_power = np.mean(np.abs(rx[:n] - reference[:n]) ** 2)
     ref_power = np.mean(np.abs(reference[:n]) ** 2)
     return float(100.0 * np.sqrt(err_power / (ref_power + 1e-20)))
+
+
+# --------------------------------------------------------------------------- #
+# Normalized Compression Distance (Stage 6 research thread)
+# --------------------------------------------------------------------------- #
+#
+# NCD is a parameter-free similarity measure built on a real compressor: two
+# objects are "close" if compressing them together saves a lot over compressing
+# them apart. It approximates the (uncomputable) normalized information distance,
+# with the compressor C standing in for Kolmogorov complexity. The headline
+# Stage 6 question is how far this "compression as similarity" idea gets on RF
+# signals versus a learned CNN -- so the implementation lives here next to the
+# other metrics, and ml/ncd_baseline.py builds a nearest-neighbor classifier on
+# top of it.
+
+_COMPRESSORS = {
+    "zlib": lambda d: zlib.compress(d, 9),
+    "bz2": lambda d: bz2.compress(d, 9),
+    "lzma": lzma.compress,
+}
+
+
+def compressed_size(data: bytes, compressor: str = "zlib") -> int:
+    """Length in bytes of ``data`` after compression with the named compressor."""
+    if compressor not in _COMPRESSORS:
+        raise ValueError(f"unknown compressor {compressor!r}; "
+                         f"choose from {sorted(_COMPRESSORS)}")
+    return len(_COMPRESSORS[compressor](data))
+
+
+def ncd(a: bytes, b: bytes, compressor: str = "zlib") -> float:
+    """Normalized Compression Distance between two byte strings.
+
+        NCD(a, b) = ( C(ab) - min(C(a), C(b)) ) / max(C(a), C(b))
+
+    where C(.) is the compressed size. ~0 means very similar (compressing them
+    together saved almost everything), ~1 means unrelated. Slightly above 1 can
+    occur from real-compressor overhead. Not perfectly symmetric (it depends on
+    concatenation order and the compressor's window), but close.
+    """
+    ca = compressed_size(a, compressor)
+    cb = compressed_size(b, compressor)
+    cab = compressed_size(a + b, compressor)
+    return (cab - min(ca, cb)) / max(ca, cb)

@@ -34,7 +34,12 @@ written and verified — a clearly-labeled fast path for real-time performance.
 - **Stage 5 — Neural modulation classifier** ✅ PyTorch CNN (`ml/`) trained on
   IQ synthesized by the verified `sdrkit.mod` (closed loop) — ~90% over 6
   classes with the textbook accuracy-vs-SNR curve; RadioML loader included.
-- Stages 6–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+- **Stage 6 — Compression baseline** ✅ Normalized Compression Distance in
+  `metrics.py` + a torch-free NCD k-NN classifier raced against the CNN
+  (`python -m ml.ncd_baseline`): ~0.36 vs ~0.88 — compression captures real
+  structure but the learned model wins.
+- Stage 7 (HF exploration): not started — hardware-dependent (see
+  [`PROMPT.md`](PROMPT.md)).
 
 ## Install
 
@@ -121,6 +126,9 @@ sdr-constellation                                    # serves apps/constellation
 # Train + evaluate the modulation classifier (needs the [ml] extra: torch)
 python -m ml.train --epochs 30 --out runs/synth.pt   # closed loop on sdrkit.mod
 python -m ml.eval --checkpoint runs/synth.pt --out-dir runs   # confusion + acc-vs-SNR
+
+# Race the compression baseline (NCD k-NN) against the CNN (torch only for the CNN)
+python -m ml.ncd_baseline --cnn-checkpoint runs/synth.pt --out-dir runs
 ```
 
 ## Verify the from-scratch DSP
@@ -152,6 +160,7 @@ ml/                Stage 5 capstone (PyTorch)
   model.py         the modulation-classifier CNN
   train.py         training loop (synthetic or RadioML)
   eval.py          confusion matrix + accuracy-vs-SNR
+  ncd_baseline.py  compression (NCD) k-NN classifier + race vs the CNN
 tests/             reference-pinned tests (DFT == FFT, demod round-trips, …)
 captures/          gitignored raw IQ
 ```
