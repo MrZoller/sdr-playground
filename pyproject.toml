@@ -57,7 +57,7 @@ build-backend = "setuptools.build_meta"
 # (heavier deps, imported lazily). Both are packaged so an installed wheel can
 # run the apps without launching from the source tree.
 [tool.setuptools]
-packages = ["sdrkit", "apps", "apps.constellation_viz"]
+packages = ["sdrkit", "apps", "apps.constellation_viz", "ml"]
 
 # Ship the static web artifact (HTML/CSS/JS + numpy golden vectors) so the
 # installed `sdr-constellation` server has files to serve.
