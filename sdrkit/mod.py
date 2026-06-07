@@ -12,8 +12,9 @@ SDR after tuning: the carrier sits at 0 Hz and we only model the complex
 envelope. A "carrier offset" argument places the signal away from DC when we
 want to test tuning/product detection.
 
-Stage 4 will extend this file with BPSK/QPSK/16-QAM + RRC pulse shaping; the
-analog modulators land here now because Stage 2's tests need them.
+This file carries both the analog modulators (FM/AM/SSB, used by Stage 2's
+tests) and the digital ones (BPSK/QPSK/16-QAM + RRC pulse shaping, used by
+Stage 3's recovery loops and Stage 4's constellation visualizer).
 """
 
 from __future__ import annotations
@@ -30,12 +31,21 @@ __all__ = [
     "add_awgn",
     "bits_to_bpsk",
     "bits_to_qpsk",
+    "bits_to_qam16",
     "pulse_shape",
     "bpsk_modulate",
     "qpsk_modulate",
+    "qam16_modulate",
     "apply_cfo",
     "fractional_delay",
 ]
+
+# Gray-coded mapping of a 2-bit pair to a PAM level on one axis. Adjacent levels
+# differ in exactly one bit, so a nearest-neighbor slip costs a single bit.
+_GRAY2_TO_LEVEL = {(0, 0): -3, (0, 1): -1, (1, 1): 1, (1, 0): 3}
+_LEVEL_TO_GRAY2 = {v: k for k, v in _GRAY2_TO_LEVEL.items()}
+# Average symbol power of the {+-1, +-3}^2 grid is 10; normalize to unit power.
+QAM16_NORM = float(np.sqrt(10.0))
 
 
 def _as_baseband_offset(n: int, offset_hz: float, fs: float) -> np.ndarray:
@@ -156,6 +166,23 @@ def bits_to_qpsk(bits: np.ndarray) -> np.ndarray:
     return ((1 - 2 * b0) + 1j * (1 - 2 * b1)) / np.sqrt(2.0)
 
 
+def bits_to_qam16(bits: np.ndarray) -> np.ndarray:
+    """Map 4-bit groups to Gray-coded 16-QAM symbols, normalized to unit power.
+
+    The first two bits Gray-code the in-phase level and the last two the
+    quadrature level, each onto {-3,-1,+1,+3}. The whole grid is scaled by
+    1/sqrt(10) so the average symbol power is 1 (comparable to BPSK/QPSK).
+    Matches ``digital.slice_qam16``.
+    """
+    bits = np.asarray(bits).astype(int)
+    if bits.size % 4 != 0:
+        raise ValueError("16-QAM needs a multiple of 4 bits")
+    groups = bits.reshape(-1, 4)
+    i_lvl = np.array([_GRAY2_TO_LEVEL[(b[0], b[1])] for b in groups])
+    q_lvl = np.array([_GRAY2_TO_LEVEL[(b[2], b[3])] for b in groups])
+    return (i_lvl + 1j * q_lvl) / QAM16_NORM
+
+
 def pulse_shape(symbols: np.ndarray, sps: int, taps: np.ndarray) -> np.ndarray:
     """Upsample symbols by ``sps`` (zero-stuffing) and apply the pulse filter.
 
@@ -181,6 +208,13 @@ def qpsk_modulate(bits: np.ndarray, sps: int = 8, beta: float = 0.35,
     """QPSK transmitter: bit pairs -> Gray symbols -> RRC pulse-shaped baseband."""
     taps = rrc_taps(beta, sps, span_syms)
     return pulse_shape(bits_to_qpsk(bits), sps, taps).astype(np.complex64)
+
+
+def qam16_modulate(bits: np.ndarray, sps: int = 8, beta: float = 0.35,
+                   span_syms: int = 8) -> np.ndarray:
+    """16-QAM transmitter: 4-bit groups -> Gray symbols -> RRC pulse-shaped baseband."""
+    taps = rrc_taps(beta, sps, span_syms)
+    return pulse_shape(bits_to_qam16(bits), sps, taps).astype(np.complex64)
 
 
 # --------------------------------------------------------------------------- #

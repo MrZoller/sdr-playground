@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Marks the constellation visualizer's .js files as ES modules so Node (any version) loads dsp.js as ESM; browsers ignore this and use <script type=module>."
+}

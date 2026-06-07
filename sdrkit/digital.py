@@ -32,6 +32,7 @@ __all__ = [
     "mueller_muller_recovery",
     "slice_bpsk",
     "slice_qpsk",
+    "slice_qam16",
 ]
 
 
@@ -281,4 +282,28 @@ def slice_qpsk(symbols: np.ndarray) -> np.ndarray:
     out = np.empty(2 * s.size, dtype=np.uint8)
     out[0::2] = b0
     out[1::2] = b1
+    return out
+
+
+# Gray-coded inverse for one 16-QAM axis: nearest level -> its 2 bits.
+_QAM16_LEVELS = np.array([-3, -1, 1, 3])
+_QAM16_LEVEL_BITS = {-3: (0, 0), -1: (0, 1), 1: (1, 1), 3: (1, 0)}
+_QAM16_NORM = float(np.sqrt(10.0))
+
+
+def slice_qam16(symbols: np.ndarray) -> np.ndarray:
+    """Decide Gray-coded 16-QAM bits (4 per symbol), matching mod.bits_to_qam16.
+
+    Each axis is sliced to the nearest of {-3,-1,+1,+3} (after undoing the
+    unit-power scaling), then mapped back through the Gray code. Two bits come
+    from the in-phase level and two from the quadrature level.
+    """
+    s = np.asarray(symbols) * _QAM16_NORM
+    out = np.empty(4 * s.size, dtype=np.uint8)
+    for k, sym in enumerate(s):
+        i_lvl = _QAM16_LEVELS[int(np.argmin(np.abs(_QAM16_LEVELS - sym.real)))]
+        q_lvl = _QAM16_LEVELS[int(np.argmin(np.abs(_QAM16_LEVELS - sym.imag)))]
+        ib = _QAM16_LEVEL_BITS[int(i_lvl)]
+        qb = _QAM16_LEVEL_BITS[int(q_lvl)]
+        out[4 * k:4 * k + 4] = (ib[0], ib[1], qb[0], qb[1])
     return out

@@ -110,6 +110,32 @@ synthesize->decode DSP loop. Live on-air decoding + FlightRadar24 cross-check is
 _pending real hardware_ (this container has no 1090 MHz front end).
 *Stretch (POCSAG/AIS):* not started.
 
+## Stage 4 — Constellation & eye-diagram visualizer
+
+The interactive artifact (`apps/constellation_viz/`) reimplements the DSP in
+JavaScript so it runs live in a browser. To keep the one rule, the JS port is
+pinned against the verified numpy code: `gen_reference.py` exports golden vectors
+from `sdrkit`, and both `verify.mjs` (node) and a pytest check assert the JS
+reproduces them. The page shows a live "✓ matches numpy" badge from the same
+self-check.
+
+| Component | From scratch? | Reference | Agreement | Test |
+|---|---|---|---|---|
+| `mod.bits_to_qam16` | yes (numpy) | unit avg power, Gray code, distinct points | power == 1; neighbors differ 1 bit; 16 points | `test_mod.py::test_qam16_*` |
+| `digital.slice_qam16` | yes (numpy) | bit round-trip through the mapper | exact over 4000 random bits | `::test_qam16_roundtrip_through_slicer` |
+| `metrics.evm` | yes (numpy) | closed-form value + monotonic in noise | 10% on a known error; grows as SNR drops | `::test_evm_*` |
+| `dsp.js` constellation maps (BPSK/QPSK/16-QAM) | JS port | numpy `mod.*` via golden.json | max error < 1e-9 | `test_constellation_viz.py::test_js_dsp_matches_numpy_via_node` |
+| `dsp.js` `rrcTaps` | JS port | numpy `rrc_taps` via golden.json | max error < 1e-9 | `verify.mjs` + node test |
+| `dsp.js` `pulseShape` | JS port | numpy `pulse_shape` via golden.json | max error < 1e-9 | `verify.mjs` + node test |
+| `golden.json` | exported from numpy | live rebuild from `sdrkit` | bit-identical (no drift) | `::test_golden_json_matches_numpy` |
+
+**Acceptance (Stage 4):** interactive constellation + eye diagram with SNR and
+timing-error sliders; clusters smear and the eye closes as you drag them.
+**Status:** complete. Static web app served by `sdr-constellation`; sliders for
+modulation, SNR, timing error, roll-off, and oversampling; live EVM/SER
+readouts. The browser DSP is verified against numpy (badge + node test). AWGN and
+the timing offset are visual-only (not part of the golden cross-check).
+
 ---
 
 ## Notes on the fast-path rule
