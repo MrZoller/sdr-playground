@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from sdrkit import metrics
-from ml.ncd_baseline import NCDClassifier, build_set, frame_to_bytes
+from ml.ncd_baseline import NCDClassifier, build_set, frame_to_bytes, remap_predictions
 
 
 # --------------------------------------------------------------------------- #
@@ -92,3 +92,14 @@ def test_ncd_classifier_predict_shape():
     pred = NCDClassifier(k=1).fit(ref_f, ref_l).predict(test_f)
     assert pred.shape == (8,)
     assert set(pred.tolist()) <= {0, 1}
+
+
+def test_remap_predictions_reorders_and_drops_unknown():
+    """CNN (checkpoint order) predictions remap into the requested class order."""
+    ckpt_classes = ["BPSK", "QPSK", "QAM16", "WBFM"]
+    local_classes = ["WBFM", "BPSK"]            # subset, reordered
+    # CNN predicted indices into ckpt_classes: WBFM, BPSK, QAM16(absent), BPSK.
+    cnn_pred = np.array([3, 0, 2, 0])
+    out = remap_predictions(cnn_pred, ckpt_classes, local_classes)
+    # WBFM->0, BPSK->1, QAM16->-1 (absent), BPSK->1.
+    assert out.tolist() == [0, 1, -1, 1]

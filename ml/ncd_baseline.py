@@ -124,12 +124,26 @@ def race(args) -> dict:
 
     if args.cnn_checkpoint:
         cnn_pred, cnn_classes = _cnn_predict(args.cnn_checkpoint, test_frames)
-        # Map CNN class order to ours if needed (same names -> same order here).
+        # The CNN returns indices in *its* class order; the test labels are in
+        # the requested `classes` order. Remap through the class names so a
+        # subset / reordered `--classes` is scored correctly (a CNN prediction
+        # for a class not in the local set maps to -1 and counts as wrong).
+        cnn_pred = remap_predictions(cnn_pred, cnn_classes, classes)
         cnn_acc = float(np.mean(cnn_pred == test_labels))
         _, cnn_curve = _accuracy_vs_snr(test_labels, cnn_pred, test_snrs)
         result.update({"cnn_acc": cnn_acc, "cnn_curve": cnn_curve})
 
     return result
+
+
+def remap_predictions(pred, from_classes, to_classes) -> np.ndarray:
+    """Translate label indices from one class ordering to another by name.
+
+    Indices whose class name is absent from ``to_classes`` map to -1, so they
+    never match a valid label (correctly counted as errors).
+    """
+    to_index = {name: i for i, name in enumerate(to_classes)}
+    return np.array([to_index.get(from_classes[p], -1) for p in pred])
 
 
 def save_race_figure(result, out_dir):
@@ -167,6 +181,8 @@ def main(argv=None) -> int:
     p.add_argument("--compressor", default="zlib", choices=["zlib", "bz2", "lzma"])
     p.add_argument("--cnn-checkpoint", default=None, help="optional CNN .pt to race")
     p.add_argument("--out-dir", default="runs")
+    p.add_argument("--no-plot", action="store_true",
+                   help="skip the figure (the NCD baseline needs no plotting deps)")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args(argv)
 
@@ -174,8 +190,15 @@ def main(argv=None) -> int:
     print(f"NCD k-NN overall accuracy: {result['ncd_acc']:.3f}")
     if "cnn_acc" in result:
         print(f"CNN overall accuracy:      {result['cnn_acc']:.3f}")
-    path = save_race_figure(result, args.out_dir)
-    print(f"race figure -> {path}")
+    # The NCD baseline is torch- and matplotlib-free; only attempt the figure if
+    # asked, and degrade gracefully if matplotlib isn't installed (lean install).
+    if not args.no_plot:
+        try:
+            path = save_race_figure(result, args.out_dir)
+            print(f"race figure -> {path}")
+        except ImportError:
+            print("(matplotlib not installed; skipping figure -- "
+                  "pip install matplotlib, or pass --no-plot to silence this.)")
     return 0
 
 

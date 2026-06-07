@@ -187,7 +187,8 @@ SNR, so the compressor genuinely picks up modulation structure (especially
 digital-vs-analog compressibility) -- but the learned model wins decisively, and
 NCD is noisy on the short 128-sample frames (only ~256 bytes for the compressor
 to work with). Reproduce the race figure with `python -m ml.ncd_baseline
---cnn-checkpoint runs/cnn.pt`.
+--cnn-checkpoint runs/synth.pt` (the checkpoint written by the Stage 5 README
+flow).
 **Status:** complete and verified.
 
 ---
