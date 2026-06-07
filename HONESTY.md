@@ -136,6 +136,32 @@ modulation, SNR, timing error, roll-off, and oversampling; live EVM/SER
 readouts. The browser DSP is verified against numpy (badge + node test). AWGN and
 the timing offset are visual-only (not part of the golden cross-check).
 
+## Stage 5 — Neural modulation classifier (capstone)
+
+A PyTorch CNN (`ml/model.py`) classifies modulation from raw IQ. The training
+data closes the loop: it is synthesized by the *verified* `sdrkit.mod`
+modulators (`ml/datasets.py`), so the whole data pipeline is hand-rolled and
+already pinned. `ml/eval.py` produces the confusion matrix and accuracy-vs-SNR
+curve. torch lives in the optional `[ml]` extra (lazy-imported), so tests skip
+cleanly where it's absent.
+
+| Component | From scratch? | Reference / check | Result | Test |
+|---|---|---|---|---|
+| `make_frame` / `SyntheticModulationDataset` | yes (wraps verified mod.py) | frame shape + unit-power normalization | (2,128) frames, power ≈ 1 | `test_ml.py::test_make_frame_*`, `::test_dataset_*` |
+| `ModulationCNN` | yes (PyTorch) | forward shape; overfits a fixed batch | (B,6) logits; loss halves in 60 steps | `::test_model_*` |
+| Closed loop (train on our own signals) | yes | accuracy >> chance on held-out synth | val_acc > 0.75 on 3 easy classes (high SNR) | `::test_closed_loop_learns_easy_classes` |
+| `_confusion_matrix`, `accuracy_vs_snr` | yes (numpy) | hand-checked counts | exact | `::test_confusion_matrix_counts`, `::test_accuracy_vs_snr_*` |
+
+**Acceptance (Stage 5):** sensible accuracy curve vs SNR, plus correct
+classification of a few captured signals.
+**Status:** pipeline complete and verified end to end on CPU. A 12-epoch
+synthetic run (6 classes: BPSK/QPSK/QAM16/AM-DSB/AM-SSB/WBFM, SNR -6..18 dB)
+reached **~90% overall**, with the textbook accuracy-vs-SNR curve (~57% at
+-6 dB → ~100% by +14 dB) and a clean confusion matrix whose only notable error
+is QAM16↔QPSK (the densest constellation, hardest at low SNR). RadioML
+training/eval and classification of self-captured signals are _pending_ the
+Legion GPU box + a dongle (loader implemented; not run here).
+
 ---
 
 ## Notes on the fast-path rule

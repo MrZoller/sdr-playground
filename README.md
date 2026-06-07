@@ -31,7 +31,10 @@ written and verified — a clearly-labeled fast path for real-time performance.
   (`sdr-constellation`): BPSK/QPSK/16-QAM with SNR / timing-error / roll-off
   sliders, live EVM. The browser DSP is a port of the numpy code, pinned to it
   by golden vectors (node + pytest verified).
-- Stages 5–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
+- **Stage 5 — Neural modulation classifier** ✅ PyTorch CNN (`ml/`) trained on
+  IQ synthesized by the verified `sdrkit.mod` (closed loop) — ~90% over 6
+  classes with the textbook accuracy-vs-SNR curve; RadioML loader included.
+- Stages 6–7: not started (see [`PROMPT.md`](PROMPT.md) for the full ladder).
 
 ## Install
 
@@ -114,6 +117,10 @@ sdr-adsb --decode-hex 8D4840D6202CC371C32CE0576098   # -> KLM1023
 
 # Interactive constellation & eye-diagram visualizer (opens in a browser)
 sdr-constellation                                    # serves apps/constellation_viz/
+
+# Train + evaluate the modulation classifier (needs the [ml] extra: torch)
+python -m ml.train --epochs 30 --out runs/synth.pt   # closed loop on sdrkit.mod
+python -m ml.eval --checkpoint runs/synth.pt --out-dir runs   # confusion + acc-vs-SNR
 ```
 
 ## Verify the from-scratch DSP
@@ -141,6 +148,10 @@ apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
   adsb.py          decode ADS-B aircraft at 1090 MHz (sdr-adsb)
   constellation_viz/  interactive web app: constellation + eye (sdr-constellation)
 ml/                Stage 5 capstone (PyTorch)
+  datasets.py      synthetic IQ from sdrkit.mod + RadioML loader
+  model.py         the modulation-classifier CNN
+  train.py         training loop (synthetic or RadioML)
+  eval.py          confusion matrix + accuracy-vs-SNR
 tests/             reference-pinned tests (DFT == FFT, demod round-trips, …)
 captures/          gitignored raw IQ
 ```
