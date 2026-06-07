@@ -29,7 +29,8 @@ live = [
 test = ["pytest>=7.0"]
 
 # Capstone ML stack — kept out of the lean Mac mini install on purpose.
-ml = ["torch>=2.0"]
+# matplotlib is needed by ml/eval.py for the confusion-matrix / SNR figures.
+ml = ["torch>=2.0", "matplotlib>=3.7"]
 
 # Convenience: everything except the heavy ML stack.
 dev = [
