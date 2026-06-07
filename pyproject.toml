@@ -49,6 +49,7 @@ sdr-waterfall = "apps.waterfall:main"
 sdr-fm = "apps.fm_radio:main"
 sdr-adsb = "apps.adsb:main"
 sdr-constellation = "apps.constellation_viz:main"
+sdr-hf = "apps.hf_listen:main"
 
 [build-system]
 requires = ["setuptools>=61"]

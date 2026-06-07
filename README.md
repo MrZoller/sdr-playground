@@ -38,8 +38,10 @@ written and verified — a clearly-labeled fast path for real-time performance.
   `metrics.py` + a torch-free NCD k-NN classifier raced against the CNN
   (`python -m ml.ncd_baseline`): ~0.36 vs ~0.88 — compression captures real
   structure but the learned model wins.
-- Stage 7 (HF exploration): not started — hardware-dependent (see
-  [`PROMPT.md`](PROMPT.md)).
+- **Stage 7 — HF exploration** ◑ scaffold (`sdr-hf`): upconverter offset tuning
+  + AM/SSB listening + WSPR dial plan, reusing the verified DSP and tested on
+  synthetic/file. The on-air WSPR decode (vs wsprnet.org) and shortwave
+  resolution are pending hardware — see [`HONESTY.md`](HONESTY.md).
 
 ## Install
 
@@ -120,6 +122,11 @@ sdr-adsb --gain 40                                   # live, cross-check on Flig
 sdr-adsb --file captures/adsb.cf32
 sdr-adsb --decode-hex 8D4840D6202CC371C32CE0576098   # -> KLM1023
 
+# HF via the Ham It Up upconverter (adds the +125 MHz IF automatically)
+sdr-hf --freq 7.135e6 --mode ssb --sideband lsb      # 40m amateur SSB (live)
+sdr-hf --mode wspr --band 20m                         # WSPR tuning plan
+sdr-hf --synthetic --mode am --wav hf.wav --no-audio  # no hardware
+
 # Interactive constellation & eye-diagram visualizer (opens in a browser)
 sdr-constellation                                    # serves apps/constellation_viz/
 
@@ -154,6 +161,7 @@ apps/              GUI/hardware apps (heavier deps live here, not in sdrkit)
   waterfall.py     live pyqtgraph spectrum + waterfall
   fm_radio.py      demodulate + play broadcast FM (sdr-fm)
   adsb.py          decode ADS-B aircraft at 1090 MHz (sdr-adsb)
+  hf_listen.py     HF via the upconverter: AM/SSB/WSPR plan (sdr-hf)
   constellation_viz/  interactive web app: constellation + eye (sdr-constellation)
 ml/                Stage 5 capstone (PyTorch)
   datasets.py      synthetic IQ from sdrkit.mod + RadioML loader

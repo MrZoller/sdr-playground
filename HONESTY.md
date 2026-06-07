@@ -191,6 +191,47 @@ to work with). Reproduce the race figure with `python -m ml.ncd_baseline
 flow).
 **Status:** complete and verified.
 
+## Stage 7 — HF exploration (scaffold)
+
+`apps/hf_listen.py` is the plumbing that points the verified DSP at HF through
+the Ham It Up upconverter. The DSP is reused, not reimplemented (Stage 1
+waterfall, Stage 2 AM/SSB), so this stage's own checks are the upconverter
+tuning math and AM/SSB recovery routed through the HF path.
+
+| Component | From scratch? | Reference / check | Result | Test |
+|---|---|---|---|---|
+| `dongle_center_freq` / `hf_tune_plan` (upconverter offset) | yes | +125 MHz IF math | exact (14.0956 → 139.0956 MHz; passthrough unchanged) | `test_hf.py::test_upconvert_offset`, `::test_passthrough_no_offset`, `::test_tune_plan_fields` |
+| `demodulate` (AM/SSB router) | reuses verified `sdrkit.analog` | synthesize → recover tone | AM & SSB (USB/LSB) recover the tone within 40 Hz | `::test_hf_am_recovers_tone`, `::test_hf_ssb_recovers_tone` |
+| `wspr_dial` / `WSPR_DIAL_FREQS_HZ` | yes | known dial frequencies | 20m=14.0956, 40m=7.0386 MHz | `::test_wspr_dial_frequencies` |
+| `decode_wspr` | **intentionally not implemented** | refuses rather than faking | raises `NotImplementedError` | `::test_wspr_decode_is_pending_not_faked` |
+
+**Acceptance (Stage 7):** decode a WSPR transmission and confirm it against
+wsprnet.org, or cleanly resolve a shortwave broadcast.
+**Status — pending real hardware (alongside the other on-air items below):**
+- live WSPR decode confirmed against wsprnet.org — the 4-FSK demod + sync + FEC
+  decoder is deliberately left as the hardware-verified step (not faked);
+- clean on-air shortwave broadcast (AM) / amateur SSB resolution.
+The scaffold (upconverter tuning, band survey via the waterfall, AM/SSB listen,
+WSPR dial plan) is implemented and verified on synthetic/file input.
+
+---
+
+## Pending hardware (the on-air verification items)
+
+These are wired and tested on synthetic/file input; each needs the NESDR dongle
+(and, for Stage 7, the upconverter + an HF antenna) to complete its on-air
+acceptance:
+
+- **Stage 0/1:** capture a real local FM station; live-tune the waterfall on-air.
+- **Stage 2:** listen to broadcast FM in real time (live audio device); NOAA APT
+  stretch.
+- **Stage 3:** decode live aircraft and cross-check tail numbers/positions
+  against FlightRadar24.
+- **Stage 5:** RadioML training on the GPU box; classify a few signals captured
+  with the dongle.
+- **Stage 7:** WSPR decode confirmed against wsprnet.org; clean shortwave/SSB
+  resolution (and the WSPR decoder itself).
+
 ---
 
 ## Notes on the fast-path rule
