@@ -148,12 +148,19 @@ class QueuedPlayer:
             time.sleep(poll)
 
     def drain(self, poll: float = 0.01, timeout: float = 5.0) -> None:
-        """Block until the queue has been consumed (used on a clean, bounded
-        stop so trailing audio isn't cut off). Bounded by ``timeout`` seconds.
+        """Block until every queued *and* buffered sample has been played (used
+        on a clean, bounded stop so trailing audio isn't cut off). Bounded by
+        ``timeout`` seconds.
+
+        Waiting on ``_q`` alone isn't enough: the callback pulls the last chunk
+        out of the queue (``qsize()`` -> 0) but keeps its unplayed remainder in
+        ``_residual`` across several callbacks, so we wait for both to clear. The
+        following ``stop()`` (PortAudio ``Pa_StopStream``) then lets the device's
+        own buffer finish playing out.
         """
         import time
         waited = 0.0
-        while self._q.qsize() > 0 and waited < timeout:
+        while (self._q.qsize() > 0 or self._residual.size > 0) and waited < timeout:
             time.sleep(poll)
             waited += poll
 

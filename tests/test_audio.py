@@ -106,3 +106,22 @@ def test_queued_player_pads_silence_on_underrun():
     out = _pump(player, 256)
     assert np.array_equal(out[:100], np.ones(100, dtype=np.float32))
     assert np.all(out[100:] == 0.0)  # padded
+
+
+def test_drain_returns_quickly_when_fully_empty():
+    player = QueuedPlayer(_FakeSD(), samplerate=32_000)
+    import time
+    t = time.perf_counter()
+    player.drain(poll=0.005, timeout=1.0)
+    assert time.perf_counter() - t < 0.1
+
+
+def test_drain_waits_for_residual_not_just_queue():
+    """A chunk pulled into _residual (queue already empty) must still hold off
+    drain -- otherwise stop() would truncate the unplayed tail."""
+    player = QueuedPlayer(_FakeSD(), samplerate=32_000)
+    player._residual = np.ones(500, dtype=np.float32)  # unplayed tail, queue empty
+    import time
+    t = time.perf_counter()
+    player.drain(poll=0.005, timeout=0.05)  # never drains here (no callbacks)
+    assert time.perf_counter() - t >= 0.04  # waited rather than returning at once
