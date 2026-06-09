@@ -25,6 +25,60 @@ import queue
 import numpy as np
 
 
+class AGC:
+    """Smooth automatic gain control for a stream of demod blocks.
+
+    The streaming counterpart to ``fm_demod``'s per-block ``normalize_audio``:
+    that re-scales every block to full level on its own, so a near-silent block's
+    noise floor gets pulled up to full scale -- the "pumping/breathing" you hear
+    on quiet passages. Instead we track a peak estimate that *attacks* instantly
+    (so a sudden loud transient never clips) but *releases* slowly (so the gain
+    drifts up during quiet stretches rather than snapping).
+
+    Gain change within a block is asymmetric: when the signal gets quieter the
+    gain *rises*, and we ramp it up linearly across the block so the level never
+    steps at a block boundary; when the signal gets louder the gain *drops*, and
+    we apply the lower gain immediately. Ramping a rising gain across a loud block
+    would apply the previous (higher) gain to its first samples and overshoot past
+    full scale -- snapping down instead keeps every block bounded by ``target``.
+
+    DC is removed per block first -- it's a slowly-varying tuning offset, not
+    program audio, so subtracting it introduces no pumping.
+    """
+
+    def __init__(self, target: float = 0.9, release: float = 0.95,
+                 max_gain: float = 100.0, eps: float = 1e-6):
+        self.target = target      # output peak to aim for
+        self.release = release    # per-block peak decay (closer to 1 = slower)
+        self.max_gain = max_gain  # ceiling so dead air / cold start can't blow up
+        self.eps = eps
+        self._peak = eps
+        self._gain: float | None = None  # last block's end gain, for a seamless ramp
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        block = np.asarray(block, dtype=np.float32)
+        if block.size:
+            block = block - block.mean()
+        pk = float(np.max(np.abs(block))) if block.size else 0.0
+        # Instant attack, slow release.
+        self._peak = max(pk, self._peak * self.release)
+        # Cap the gain: without this, a (near-)silent block sends gain toward
+        # target/eps and the next block with signal spikes on the ramp-in.
+        gain = min(self.target / max(self._peak, self.eps), self.max_gain)
+        if self._gain is None:
+            self._gain = gain
+        if gain < self._gain:
+            # Attack (signal got louder): drop to the lower gain at once so the
+            # block can't overshoot ``target``.
+            out = block * gain
+        else:
+            # Release (signal got quieter): ramp the gain up across the block so
+            # the level glides rather than stepping at the boundary.
+            out = block * np.linspace(self._gain, gain, block.size, dtype=np.float32)
+        self._gain = gain
+        return out
+
+
 class QueuedPlayer:
     """Non-starving mono float32 playback backed by a sounddevice callback.
 

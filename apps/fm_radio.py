@@ -121,7 +121,7 @@ def _play_blocking(audio: np.ndarray, rate: int) -> None:
     sd.wait()
 
 
-def _live_producer(dev, player, args, block, stop_event):
+def _live_producer(dev, player, agc, args, block, stop_event, error):
     """Drive librtlsdr's async read loop: each block -> ``fm_demod`` -> enqueue.
 
     ``read_samples_async`` streams IQ continuously and hands each block to our
@@ -130,6 +130,10 @@ def _live_producer(dev, player, args, block, stop_event):
     starves the producer below real time. It blocks the calling thread until
     ``cancel_read_async`` is called, so it runs on its own thread and we cancel
     from the callback (on the ``--seconds`` cap) or from the main thread (Ctrl-C).
+
+    A genuine librtlsdr/USB error (e.g. the dongle is unplugged mid-run) is
+    recorded in ``error`` so the main thread can exit non-zero; an intentional
+    cancel just returns cleanly and leaves ``error`` empty.
     """
     import queue
 
@@ -141,15 +145,19 @@ def _live_producer(dev, player, args, block, stop_event):
             _cancel(dev)
             return
         iq = np.asarray(samples, dtype=np.complex64)
+        # normalize=False: stream-wide gain is the AGC's job, not per-block peak
+        # normalization (which would pump quiet passages up to full scale).
         audio, _ = analog.fm_demod(iq, args.rate, audio_rate=args.audio_rate,
-                                   deemphasis_us=args.deemphasis_us)
+                                   deemphasis_us=args.deemphasis_us,
+                                   normalize=False)
+        audio = agc.process(audio)
         # This runs on librtlsdr's USB thread, so don't block it indefinitely: a
         # short wait absorbs scheduling jitter, and a full queue (consumer stalled)
         # drops this block rather than backing up the radio.
         try:
             player.put(audio, timeout=0.25)
         except queue.Full:
-            pass
+            return  # dropped, never played -> don't count it toward --seconds
         produced += audio.size
         if args.seconds and produced / args.audio_rate >= args.seconds:
             stop_event.set()
@@ -158,7 +166,8 @@ def _live_producer(dev, player, args, block, stop_event):
     try:
         dev.read_samples_async(_on_block, block)
     except Exception as exc:  # pragma: no cover - hardware path
-        print(f"\nlive read stopped: {exc}", file=sys.stderr)
+        error.append(exc)
+        print(f"\nlive read failed: {exc}", file=sys.stderr)
     finally:
         stop_event.set()
 
@@ -182,7 +191,7 @@ def _run_live(args, gain) -> int:
               file=sys.stderr)
         return 1
 
-    from apps._audio import QueuedPlayer
+    from apps._audio import AGC, QueuedPlayer
 
     if args.rate % args.audio_rate != 0:
         print(f"error: --rate ({args.rate}) must be a multiple of --audio-rate "
@@ -210,8 +219,10 @@ def _run_live(args, gain) -> int:
 
     player = QueuedPlayer(sd, samplerate=args.audio_rate)
     stop_event = threading.Event()
+    error: list[Exception] = []  # populated by the producer on a real read failure
     producer = threading.Thread(
-        target=_live_producer, args=(dev, player, args, block, stop_event),
+        target=_live_producer,
+        args=(dev, player, AGC(), args, block, stop_event, error),
         daemon=True)
     bounded = bool(args.seconds)  # finite run -> drain trailing audio on stop
     try:
@@ -234,7 +245,9 @@ def _run_live(args, gain) -> int:
             player.drain()
         player.stop()
         src.close()
-    return 0
+    # Surface a genuine read failure (unplugged dongle, USB error) as nonzero so
+    # scripted/finite runs don't record a partial failure as success.
+    return 1 if error else 0
 
 
 if __name__ == "__main__":

@@ -145,6 +145,27 @@ def test_fm_demod_full_chain_recovers_audio_tone():
     assert abs(peak_hz - f_msg) < 50.0
 
 
+def test_fm_demod_normalize_flag():
+    """normalize=True peak-scales to 0.9; normalize=False leaves the raw level
+    (streaming callers do their own gain control) -- but the audio is otherwise
+    identical (same shape, just a scale factor)."""
+    fs = 256000
+    audio_rate = 8000
+    n = np.arange(fs)
+    msg = 0.7 * np.sin(2 * np.pi * 1200 * n / fs)
+    s = mod.fm_modulate(msg, fs, deviation_hz=50000.0)
+    norm, _ = analog.fm_demod(s, fs, audio_rate=audio_rate, deemphasis_us=0.0)
+    raw, _ = analog.fm_demod(s, fs, audio_rate=audio_rate, deemphasis_us=0.0,
+                             normalize=False)
+    # Normalized output is peak-limited to 0.9; raw is not forced there.
+    assert np.max(np.abs(norm)) == pytest.approx(0.9, abs=1e-6)
+    # Same waveform up to a constant gain (and DC), so correlation is ~perfect.
+    a = norm - norm.mean()
+    b = raw - raw.mean()
+    corr = float(np.mean(a * b) / (np.std(a) * np.std(b)))
+    assert corr > 0.999
+
+
 # --------------------------------------------------------------------------- #
 # AM
 # --------------------------------------------------------------------------- #
