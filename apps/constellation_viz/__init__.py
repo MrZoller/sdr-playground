@@ -7,12 +7,20 @@ script) starts a local static server and opens it in a browser.
 
 from __future__ import annotations
 
+import errno
 import http.server
 import os
 import socketserver
+import sys
 import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class _Server(socketserver.TCPServer):
+    # Let a restart reclaim a port still in TIME_WAIT from a just-stopped
+    # instance, rather than failing with "Address already in use".
+    allow_reuse_address = True
 
 
 def serve(port: int = 8000, open_browser: bool = True) -> None:
@@ -22,7 +30,18 @@ def serve(port: int = 8000, open_browser: bool = True) -> None:
     fetch golden.json for its numpy self-check.
     """
     handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=HERE, **k)
-    with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
+    try:
+        httpd = _Server(("127.0.0.1", port), handler)
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            print(
+                f"Port {port} is already in use. Free it or pick another port "
+                f"with --port <n>, e.g. sdr-constellation --port {port + 1}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        raise
+    with httpd:
         url = f"http://127.0.0.1:{port}/index.html"
         print(f"Serving constellation visualizer at {url}  (Ctrl-C to stop)")
         if open_browser:
