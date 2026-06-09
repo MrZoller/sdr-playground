@@ -142,13 +142,21 @@ def fm_discriminator(x: np.ndarray) -> np.ndarray:
 
 
 def fm_demod(iq: np.ndarray, fs: float, audio_rate: int = 32_000,
-             deemphasis_us: float = 75.0) -> tuple[np.ndarray, float]:
+             deemphasis_us: float = 75.0,
+             normalize: bool = True) -> tuple[np.ndarray, float]:
     """Full broadcast-FM chain: discriminator -> decimate -> de-emphasis -> normalize.
 
     ``fs / audio_rate`` must be an integer (defaults assume 2.048 MS/s -> 32 kHz,
     a clean 64x). Returns ``(audio, audio_rate)``. De-emphasis can be disabled by
     passing ``deemphasis_us=0`` (e.g. for narrowband FM, which uses no/other
     pre-emphasis).
+
+    ``normalize`` peak-scales the result to +/-0.9 (good for one-shot file/
+    synthetic demod). Set it ``False`` when demodulating a *stream* block by
+    block: per-block peak normalization re-scales every block independently, so a
+    quiet block gets yanked up to full level -- audible gain pumping. Streaming
+    callers should pass ``normalize=False`` and apply their own gain control
+    across blocks instead (see ``apps/_audio.AGC``).
     """
     iq = np.asarray(iq)
     total = fs / audio_rate
@@ -170,7 +178,9 @@ def fm_demod(iq: np.ndarray, fs: float, audio_rate: int = 32_000,
     if deemphasis_us and deemphasis_us > 0:
         audio = deemphasis(audio, audio_rate, deemphasis_us)
 
-    return normalize_audio(audio), float(audio_rate)
+    if normalize:
+        audio = normalize_audio(audio)
+    return audio, float(audio_rate)
 
 
 def _factorize_decimation(total: int) -> list[int]:
