@@ -461,9 +461,9 @@ def _preamble_mask(win: np.ndarray, L: int) -> np.ndarray:
     return np.flatnonzero(mask)
 
 
-def _decode_resampled(mag: np.ndarray, fs: float,
-                      oversample: int = 16) -> list[AdsbMessage]:
-    """Decode a capture at any sample rate via a fine-grained timing search.
+def _decode_resampled_block(mag: np.ndarray, fs: float,
+                            oversample: int) -> list[tuple[int, AdsbMessage]]:
+    """Fine-timing search over one block; returns ``(fine_offset, message)``.
 
     The demodulator wants one envelope value per 0.5 us half-chip, aligned to
     the chip boundaries. Simply interpolating the capture onto a 0.5 us grid
@@ -478,7 +478,6 @@ def _decode_resampled(mag: np.ndarray, fs: float,
     locked to its own measured timing (to 1/oversample of a half-chip). CRC
     keeps false positives out.
     """
-    mag = np.asarray(mag, dtype=float)
     L = oversample
     half_chip = fs / ADSB_RATE                      # input samples per half-chip
     n_fine = int(mag.size / half_chip) * L
@@ -491,7 +490,7 @@ def _decode_resampled(mag: np.ndarray, fs: float,
     win = (c[L:] - c[:-L]) / L
 
     frame_len = (PREAMBLE_LEN + LONG_FRAME_SAMPLES) * L
-    messages = []
+    found = []
     next_t = 0
     for t in _preamble_mask(win, L):
         if t < next_t:
@@ -504,8 +503,41 @@ def _decode_resampled(mag: np.ndarray, fs: float,
             bits = _crc_repair(bits, conf)
             if bits is None:
                 continue
-        messages.append(decode(bits_to_hex(bits)))
+        found.append((int(t), decode(bits_to_hex(bits))))
         next_t = t + frame_len   # skip the other fine offsets of this frame
+    return found
+
+
+def _decode_resampled(mag: np.ndarray, fs: float, oversample: int = 16,
+                      chunk: int = 1 << 18) -> list[AdsbMessage]:
+    """Decode a capture at any sample rate via the fine-timing search, chunked.
+
+    The search materializes a fine grid of ``oversample`` points per half-chip
+    (plus its cumulative sum and sliding-window integrals), so running it over
+    a whole multi-second capture at once would cost gigabytes. Instead the
+    capture is processed in ``chunk``-input-sample blocks (~100 MB of
+    transient arrays at the defaults), each extended by one frame's worth of
+    overlap so a frame straddling a block boundary is still seen whole; a
+    frame decoded in both a block and the next block's overlap is dropped by
+    its absolute position (two genuinely distinct frames can't carry the same
+    bits within one 120 us frame span).
+    """
+    mag = np.asarray(mag, dtype=float)
+    half_chip = fs / ADSB_RATE
+    # Input samples spanned by one preamble + long frame (plus a margin for
+    # interpolation/quantization at the edges).
+    frame_in = int(np.ceil((PREAMBLE_LEN + LONG_FRAME_SAMPLES) * half_chip)) + 2
+    fine_step = half_chip / oversample
+    messages: list[AdsbMessage] = []
+    accepted: list[tuple[float, str]] = []   # (absolute input position, hex)
+    for start in range(0, max(mag.size - frame_in, 0) + 1, chunk):
+        block = mag[start: start + chunk + frame_in]
+        for t, msg in _decode_resampled_block(block, fs, oversample):
+            pos = start + t * fine_step
+            if any(h == msg.hex and abs(pos - p) < frame_in for p, h in accepted):
+                continue   # the same frame, found again in an overlap region
+            accepted.append((pos, msg.hex))
+            messages.append(msg)
     return messages
 
 

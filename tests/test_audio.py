@@ -137,3 +137,24 @@ def test_queued_player_fills_all_channels():
     for ch in range(2):
         assert np.array_equal(buf[:100, ch], np.arange(100, dtype=np.float32))
         assert np.all(buf[100:, ch] == 0.0)
+
+
+def test_wav_recorder_streams_incrementally(tmp_path):
+    """Live --wav streams chunks to disk as they arrive (constant memory) and
+    tolerates a producer write racing past close()."""
+    import wave
+    from apps.fm_radio import _WavRecorder
+
+    path = str(tmp_path / "rec.wav")
+    rec = _WavRecorder(path, 32_000)
+    rec.write(np.full(100, 0.5, dtype=np.float32))
+    rec.write(np.full(50, -0.25, dtype=np.float32))
+    assert rec.seconds == pytest.approx(150 / 32_000)
+    rec.close()
+    rec.write(np.ones(10, dtype=np.float32))  # after close: dropped, no crash
+    with wave.open(path) as w:
+        assert w.getnchannels() == 1 and w.getframerate() == 32_000
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    assert data.size == 150
+    assert data[0] == int(0.5 * 32767)
+    assert data[100] == int(-0.25 * 32767)

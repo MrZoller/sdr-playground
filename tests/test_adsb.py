@@ -190,3 +190,18 @@ def test_find_preambles_at_final_offset():
     mag = np.abs(iq)
     assert mag.size == adsb.PREAMBLE_LEN + adsb.LONG_FRAME_SAMPLES
     assert adsb.find_preambles(mag) == [0]
+
+
+def test_decode_resampled_chunking_handles_boundary_frames():
+    """The chunked search must decode a frame straddling a chunk boundary
+    exactly once (the overlap re-sees it; position-dedup must drop the copy)."""
+    fs = 2.048e6
+    cap = np.concatenate([
+        _capture_at(POS_EVEN, fs, 0.3),
+        _capture_at(IDENT, fs, 0.6),
+    ])
+    full = [m.hex for m in adsb._decode_resampled(np.abs(cap), fs)]
+    assert full == [POS_EVEN, IDENT]
+    # Force tiny chunks so frames cross several chunk boundaries.
+    chunked = [m.hex for m in adsb._decode_resampled(np.abs(cap), fs, chunk=300)]
+    assert chunked == [POS_EVEN, IDENT]
