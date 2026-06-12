@@ -62,7 +62,7 @@ explicit references.
 | `fm_discriminator` | yes | `diff(unwrap(angle(x)))` | matches to < 1e-9 | `::test_fm_discriminator_matches_unwrapped_phase_diff` |
 | `fm_demod` (full chain) | yes | round-trip vs `mod.fm_modulate` | recovers message to 1e-4; audio tone within 50 Hz | `::test_fm_roundtrip_recovers_message`, `::test_fm_demod_full_chain_recovers_audio_tone` |
 | `am_demod` (envelope) | yes | round-trip vs `mod.am_modulate` | correlation with message > 0.99 | `::test_am_roundtrip_recovers_message` |
-| `ssb_demod` (product detector) | yes | round-trip vs `mod.ssb_modulate` (USB & LSB, w/ carrier offset) | recovered tone within 30 Hz | `::test_ssb_roundtrip_recovers_tone`, `::test_ssb_with_carrier_offset` |
+| `ssb_demod` (product detector, one-sided complex filter) | yes | round-trip vs `mod.ssb_modulate` (USB & LSB, w/ carrier offset) + opposite-sideband rejection | recovered tone within 30 Hz; opposite sideband suppressed > 20 dB | `::test_ssb_roundtrip_recovers_tone`, `::test_ssb_with_carrier_offset`, `::test_ssb_demod_rejects_opposite_sideband` |
 | `deemphasis` (one-pole IIR) | yes | `scipy.signal.lfilter` (equiv. coeffs) | matches to < 1e-9 | `::test_deemphasis_matches_scipy_lfilter` |
 
 **Acceptance (Stage 2):** listen to broadcast FM in real time.
@@ -97,10 +97,11 @@ decoder in `apps/adsb.py` is pinned against published Mode S reference messages.
 | `crc24` (Mode S CRC) | yes | 4 published DF17 frames | remainder == 0 on all; nonzero on 1-bit corruption | `test_adsb.py::test_crc_*` |
 | `icao_address` | yes | known ICAOs | 4840D6 / 40621D / 485020 exact | `::test_downlink_format_and_icao` |
 | `decode_callsign` | yes | known ident msg | "KLM1023" exact | `::test_identification_callsign` |
-| `decode_altitude` | yes | known position msg | 38000 ft exact | `::test_airborne_altitude` |
+| `decode_altitude` (baro, TC 9-18) | yes | known position msg | 38000 ft exact | `::test_airborne_altitude` |
+| `decode_gnss_height` (TC 20-22, metres, no Q bit) | yes | hand-built TC 20 frame | 3128 m -> 10262 ft exact | `::test_gnss_height_tc20_is_plain_meters_not_q_bit` |
 | `cpr_global_position` | yes | published even/odd pair | (52.2572, 3.91937) to 1e-3 | `::test_cpr_global_position` |
 | `decode_velocity` | yes | published velocity msg | 159 kt / 182.88° / -832 fpm | `::test_velocity_decode` |
-| PPM signal path (preamble detect, demod) | yes | synthesize -> receive round-trip | recovers exact hex; rejects noise | `::test_demod_*`, `::test_process_iq_*` |
+| PPM signal path (preamble detect, demod, fine-timing search + CRC repair for fractional rates) | yes | synthesize -> receive round-trip, incl. 2.048 MS/s swept across chip phases | recovers exact hex at 2 MS/s and at every tested 2.048 MS/s alignment; rejects noise | `::test_demod_*`, `::test_process_iq_*`, `::test_preamble_mask_matches_scalar_score` |
 
 **Acceptance (Stage 3):** decode live aircraft and cross-check tail numbers /
 positions against FlightRadar24.

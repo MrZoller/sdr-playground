@@ -237,23 +237,30 @@ def ssb_demod(iq: np.ndarray, fs: float, carrier_offset_hz: float = 0.0,
     """Product detector for single-sideband.
 
     Shift the suppressed-carrier frequency down to DC with a complex local
-    oscillator, lowpass to the voice bandwidth, then take the real part -- which
-    collapses the one-sided complex baseband back to the real audio message. The
-    sideband is selected by conjugating before taking the real part so the
-    wanted half lands right-side-up.
+    oscillator, then select the wanted sideband with a *one-sided* (complex)
+    bandpass: the real lowpass prototype covers half the voice bandwidth and is
+    heterodyned up (USB) or down (LSB) so its passband sits entirely on the
+    wanted side of the carrier. Taking the real part then collapses the
+    one-sided complex baseband back to the real audio message. A plain real
+    lowpass would not work here: its response is symmetric about DC, so it
+    would pass the opposite sideband too and taking the real part would fold
+    that interference straight into the audio.
     """
+    sb = sideband.lower()
+    if sb not in ("usb", "lsb"):
+        raise ValueError("sideband must be 'usb' or 'lsb'")
     iq = np.asarray(iq)
     n = np.arange(iq.size)
     # Mix the carrier to baseband.
     lo = np.exp(-2j * np.pi * carrier_offset_hz * n / fs)
     shifted = iq * lo
-    # Keep only the voice band.
-    taps = lowpass_taps(bandwidth_hz, fs, numtaps=numtaps)
+    # One-sided filter: real lowpass at half the bandwidth, frequency-shifted
+    # so the passband is 0..+B for USB or -B..0 for LSB.
+    lp = lowpass_taps(bandwidth_hz / 2.0, fs, numtaps=numtaps)
+    m = np.arange(lp.size) - (lp.size - 1) / 2
+    shift_hz = bandwidth_hz / 2.0 if sb == "usb" else -bandwidth_hz / 2.0
+    taps = lp * np.exp(2j * np.pi * shift_hz * m / fs)
     filtered = fir_filter(shifted, taps)
-    if sideband.lower() == "lsb":
-        filtered = np.conj(filtered)
-    elif sideband.lower() != "usb":
-        raise ValueError("sideband must be 'usb' or 'lsb'")
     return np.real(filtered)
 
 

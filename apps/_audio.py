@@ -114,13 +114,15 @@ class QueuedPlayer:
                 out = np.concatenate([out, self._q.get_nowait()])
             except queue.Empty:
                 break
+        # The mono signal is fanned out to every channel: sounddevice leaves the
+        # buffer's prior contents undefined, so all channels must be written.
         if out.size >= frames:
-            outdata[:, 0] = out[:frames]
+            outdata[:, :] = out[:frames, None]
             self._residual = out[frames:]
         else:
             # Underrun: play what we have, pad the rest with silence.
-            outdata[:out.size, 0] = out
-            outdata[out.size:, 0] = 0.0
+            outdata[:out.size, :] = out[:, None]
+            outdata[out.size:, :] = 0.0
             self._residual = np.empty(0, dtype=np.float32)
 
     # -- producer side ------------------------------------------------------ #

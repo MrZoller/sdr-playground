@@ -19,6 +19,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 import numpy as np
@@ -106,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         out = args.out
         if out is None:
-            out = args.capture.rsplit(".", 1)[0] + ".png"
+            # splitext only splits the basename, so a dotted directory name
+            # (data.v2/capture) can't hijack the output path.
+            out = os.path.splitext(args.capture)[0] + ".png"
         fig.savefig(out, dpi=120)
         print(f"Wrote {out}")
     return 0

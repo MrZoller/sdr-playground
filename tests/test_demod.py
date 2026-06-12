@@ -216,6 +216,28 @@ def test_ssb_roundtrip_recovers_tone(sideband):
     assert abs(peak_hz - f_msg) < 30.0
 
 
+@pytest.mark.parametrize("wanted", ["usb", "lsb"])
+def test_ssb_demod_rejects_opposite_sideband(wanted):
+    """Selecting USB must reject an LSB interferer on the same carrier (and
+    vice versa). A symmetric real lowpass would pass both sidebands and fold
+    the interferer straight into the audio -- the one-sided complex filter is
+    what makes it actual sideband selection."""
+    fs = 48000
+    n = np.arange(8000)
+    f_want, f_interf = 700.0, 1500.0
+    other = "lsb" if wanted == "usb" else "usb"
+    s = (mod.ssb_modulate(np.sin(2 * np.pi * f_want * n / fs), fs, sideband=wanted)
+         + mod.ssb_modulate(np.sin(2 * np.pi * f_interf * n / fs), fs, sideband=other))
+    rec = analog.ssb_demod(s, fs, sideband=wanted, bandwidth_hz=3000.0)
+    sl = slice(200, -200)
+    freqs, pdb = transforms.psd(rec[sl].astype(complex), fs, window_name="hann")
+
+    def power_db_at(f):
+        return pdb[int(np.argmin(np.abs(freqs - f)))]
+
+    assert power_db_at(f_want) - power_db_at(f_interf) > 20.0
+
+
 def test_ssb_with_carrier_offset():
     """SSB placed off DC is recovered after the product detector mixes it down."""
     fs = 48000

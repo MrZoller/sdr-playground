@@ -135,6 +135,55 @@ def test_process_iq_resamples_non_2mhz_capture():
     assert len(msgs) == 1 and msgs[0].icao == "40621D"
 
 
+def _capture_at(hexmsg: str, fs: float, phase: float) -> np.ndarray:
+    """Point-sample the continuous PPM envelope of ``hexmsg`` at rate ``fs``,
+    offset by ``phase`` (fractions of an input sample) -- i.e. what a real
+    dongle at that rate would hand us, with arbitrary chip alignment."""
+    env = list(adsb.PREAMBLE)
+    for b in adsb.hex_to_bits(hexmsg):
+        env += [1, 0] if b else [0, 1]
+    env = np.array([0.0] * 40 + env + [0.0] * 40)
+    n = int(env.size * 0.5e-6 * fs)
+    t = (np.arange(n) + phase) / fs
+    idx = np.minimum((t / 0.5e-6).astype(int), env.size - 1)
+    return env[idx].astype(np.complex64)
+
+
+@pytest.mark.parametrize("phase", [0.0, 0.25, 0.5, 0.75])
+def test_process_iq_decodes_2_048_msps_at_any_chip_phase(phase):
+    """The repo's default capture rate, swept across sub-sample alignments.
+
+    The 2.048 MS/s grid beats against the 0.5 us half-chips, so point-sampled
+    resampling decoded essentially nothing; the fine-timing search must
+    recover the frame at every alignment, exactly once."""
+    cap = _capture_at(POS_EVEN, 2.048e6, phase)
+    msgs = adsb.process_iq(cap, fs=2.048e6)
+    assert [m.hex for m in msgs] == [POS_EVEN]
+
+
+def test_preamble_mask_matches_scalar_score():
+    """The vectorized candidate gate must agree with _preamble_score exactly
+    (it pre-filters what the scalar check then confirms)."""
+    rng = np.random.default_rng(1)
+    win = rng.random(2000)
+    lim = win.size - (adsb.PREAMBLE_LEN + adsb.LONG_FRAME_SAMPLES - 1)
+    expect = [t for t in range(lim) if adsb._preamble_score(win, t)]
+    assert list(adsb._preamble_mask(win, 1)) == expect
+
+
+def test_gnss_height_tc20_is_plain_meters_not_q_bit():
+    """TC 20-22 carry GNSS height: a plain 12-bit value in metres, no Q bit
+    (ICAO Doc 9871) -- decoding it barometrically reports wildly wrong
+    altitudes (this exact field read with a Q bit would claim 38000 ft)."""
+    bits = adsb.hex_to_bits(POS_EVEN).copy()
+    bits[32:37] = [1, 0, 1, 0, 0]  # type code 11 -> 20
+    height_m = 3128
+    bits[40:52] = [int(c) for c in format(height_m, "012b")]
+    msg = adsb.decode(adsb.bits_to_hex(bits))
+    assert msg.type_code == 20
+    assert msg.altitude_ft == 10262  # 3128 m -> ft
+
+
 def test_find_preambles_at_final_offset():
     """A burst that ends exactly on the last sample (no trailing pad) is still found."""
     iq = adsb.modulate_frame(IDENT, pad=0)

@@ -65,3 +65,14 @@ def test_synthetic_snr_is_in_the_ballpark():
     hi = estimate_snr_db(synthetic_iq(1 << 14, sample_rate=fs, snr_db=40, seed=4))
     lo = estimate_snr_db(synthetic_iq(1 << 14, sample_rate=fs, snr_db=5, seed=5))
     assert hi > lo
+
+
+def test_save_cf32_accepts_non_contiguous_input(tmp_path):
+    """A strided slice (already complex64, so np.asarray won't copy) used to
+    crash .view(float32); save must make it contiguous itself."""
+    rng = np.random.default_rng(1)
+    iq = (rng.standard_normal(64) + 1j * rng.standard_normal(64)).astype(np.complex64)
+    path = str(tmp_path / "strided.cf32")
+    save_cf32(path, iq[::2])
+    back, _ = load_cf32(path)
+    assert np.array_equal(back, iq[::2])

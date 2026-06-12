@@ -93,8 +93,12 @@ def train(args) -> dict:
     if args.out:
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
         import torch as _t
+        # The split metadata lets eval.py reconstruct the held-out indices for
+        # a RadioML file, so it never scores the model on its own training set.
         _t.save({"state_dict": model.state_dict(), "classes": classes,
-                 "history": history}, args.out)
+                 "history": history, "dataset": args.dataset,
+                 "split": {"seed": args.seed, "val_frac": args.val_frac}},
+                args.out)
         if args.verbose:
             print(f"saved checkpoint to {args.out}")
     return {"model": model, "classes": classes, "history": history}

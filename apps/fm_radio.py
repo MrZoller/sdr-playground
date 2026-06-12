@@ -121,7 +121,8 @@ def _play_blocking(audio: np.ndarray, rate: int) -> None:
     sd.wait()
 
 
-def _live_producer(dev, player, agc, args, block, stop_event, error):
+def _live_producer(dev, player, agc, args, block, stop_event, error,
+                   recorder=None):
     """Drive librtlsdr's async read loop: each block -> ``fm_demod`` -> enqueue.
 
     ``read_samples_async`` streams IQ continuously and hands each block to our
@@ -134,6 +135,10 @@ def _live_producer(dev, player, agc, args, block, stop_event, error):
     A genuine librtlsdr/USB error (e.g. the dongle is unplugged mid-run) is
     recorded in ``error`` so the main thread can exit non-zero; an intentional
     cancel just returns cleanly and leaves ``error`` empty.
+
+    ``recorder``, if given, is a list that collects every queued audio chunk
+    (for ``--wav``); dropped blocks are excluded so the file matches what was
+    (or would have been) played.
     """
     import queue
 
@@ -158,6 +163,8 @@ def _live_producer(dev, player, agc, args, block, stop_event, error):
             player.put(audio, timeout=0.25)
         except queue.Full:
             return  # dropped, never played -> don't count it toward --seconds
+        if recorder is not None:
+            recorder.append(audio)
         produced += audio.size
         if args.seconds and produced / args.audio_rate >= args.seconds:
             stop_event.set()
@@ -180,16 +187,45 @@ def _cancel(dev) -> None:
         pass
 
 
+class _NullPlayer:
+    """Stands in for QueuedPlayer under ``--no-audio``: accepts and discards
+    audio (the ``--wav`` recorder captures chunks separately, so nothing is
+    lost by not queueing them)."""
+
+    def put(self, audio, timeout=None) -> None:
+        pass
+
+    def prebuffer(self, chunks, **kw) -> None:
+        pass
+
+    def start(self) -> None:
+        pass
+
+    def drain(self, **kw) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
 def _run_live(args, gain) -> int:
     import threading
 
-    try:
-        import sounddevice as sd
-    except ImportError:
-        print("error: sounddevice required for live playback "
-              "(pip install '.[live]'). Use --file/--synthetic with --wav instead.",
-              file=sys.stderr)
+    if args.no_audio and not args.wav:
+        print("error: live --no-audio without --wav would just discard the "
+              "audio; add --wav FILE to record it.", file=sys.stderr)
         return 1
+
+    sd = None
+    if not args.no_audio:
+        try:
+            import sounddevice as sd
+        except ImportError:
+            print("error: sounddevice required for live playback "
+                  "(pip install '.[live]'). Use --no-audio --wav to record "
+                  "without speakers, or --file/--synthetic for offline.",
+                  file=sys.stderr)
+            return 1
 
     from apps._audio import AGC, QueuedPlayer
 
@@ -217,12 +253,14 @@ def _run_live(args, gain) -> int:
     print(f"Tuned to {args.freq/1e6:.3f} MHz @ {args.rate/1e6:.3f} MS/s -> "
           f"{args.audio_rate} Hz audio. Ctrl-C to stop.")
 
-    player = QueuedPlayer(sd, samplerate=args.audio_rate)
+    player = (QueuedPlayer(sd, samplerate=args.audio_rate) if sd is not None
+              else _NullPlayer())
+    recorded: list[np.ndarray] | None = [] if args.wav else None
     stop_event = threading.Event()
     error: list[Exception] = []  # populated by the producer on a real read failure
     producer = threading.Thread(
         target=_live_producer,
-        args=(dev, player, AGC(), args, block, stop_event, error),
+        args=(dev, player, AGC(), args, block, stop_event, error, recorded),
         daemon=True)
     bounded = bool(args.seconds)  # finite run -> drain trailing audio on stop
     try:
@@ -245,6 +283,11 @@ def _run_live(args, gain) -> int:
             player.drain()
         player.stop()
         src.close()
+        if recorded is not None:
+            audio = (np.concatenate(recorded) if recorded
+                     else np.empty(0, dtype=np.float32))
+            _write_wav(args.wav, audio, args.audio_rate)
+            print(f"Wrote {args.wav} ({audio.size / args.audio_rate:.2f} s)")
     # Surface a genuine read failure (unplugged dongle, USB error) as nonzero so
     # scripted/finite runs don't record a partial failure as success.
     return 1 if error else 0
