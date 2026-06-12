@@ -79,3 +79,14 @@ def test_evm_grows_with_noise():
     hi = metrics.evm(mod.add_awgn(syms, snr_db=10, seed=4), syms)
     lo = metrics.evm(mod.add_awgn(syms, snr_db=30, seed=5), syms)
     assert hi > lo > 0
+
+
+def test_fractional_delay_negative_inverts_positive():
+    """delay=-d undoes delay=+d. The old code floored a negative delay and
+    silently applied only the (positive) fractional remainder."""
+    rng = np.random.default_rng(5)
+    x = mod.bpsk_modulate(rng.integers(0, 2, 64), sps=8)  # band-limited input
+    d = 3.25
+    y = mod.fractional_delay(mod.fractional_delay(x, d), -d)
+    sl = slice(40, -40)  # ignore the shifted-in edges
+    assert np.max(np.abs(y[sl] - x[sl])) < 1e-2

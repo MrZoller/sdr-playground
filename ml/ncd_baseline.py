@@ -39,6 +39,22 @@ def frame_to_bytes(frame: np.ndarray, scale: float = 32.0) -> bytes:
     return q.tobytes()
 
 
+def _knn_vote(nn_labels: np.ndarray) -> int:
+    """Majority vote over distance-ordered neighbor labels; ties go to the nearest.
+
+    ``np.bincount(...).argmax()`` alone would resolve every tied vote to the
+    lowest class index -- with k=3 and six classes, each 1-1-1 disagreement
+    (common at low SNR) would be silently scored as class 0 (BPSK), biasing
+    the accuracy-vs-SNR race. Falling back to the closest neighbor among the
+    tied classes keeps tie-breaking distance-based.
+    """
+    counts = np.bincount(nn_labels)
+    best = np.flatnonzero(counts == counts.max())
+    if best.size == 1:
+        return int(best[0])
+    return int(next(l for l in nn_labels if l in best))
+
+
 class NCDClassifier:
     """k-nearest-neighbor classifier under Normalized Compression Distance."""
 
@@ -65,8 +81,8 @@ class NCDClassifier:
             for i, (rb, cr) in enumerate(zip(self._ref_bytes, self._ref_csize)):
                 cab = compressed_size(tb + rb, self.compressor)
                 dists[i] = (cab - min(ct, cr)) / max(ct, cr)
-            nn = np.argsort(dists)[: self.k]
-            preds[j] = np.bincount(self._ref_labels[nn]).argmax()
+            nn = np.argsort(dists)[: self.k]   # nearest first
+            preds[j] = _knn_vote(self._ref_labels[nn])
         return preds
 
 

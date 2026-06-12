@@ -133,7 +133,7 @@ def decode_callsign(bits: np.ndarray) -> str:
 
 
 def decode_altitude(bits: np.ndarray) -> int | None:
-    """Barometric altitude (ft) from an airborne-position message (TC 9-18,20-22).
+    """Barometric altitude (ft) from an airborne-position message (TC 9-18).
 
     The 12-bit altitude field (bits 41-52) uses a Q bit (bit 48): when set,
     altitude is encoded in 25 ft increments, which is the common case.
@@ -145,6 +145,17 @@ def decode_altitude(bits: np.ndarray) -> int | None:
         n = _bits_to_int(np.concatenate([alt_bits[:7], alt_bits[8:]]))
         return n * 25 - 1000
     return None  # Gillham-coded (Mode C) altitudes not handled here.
+
+
+def decode_gnss_height(bits: np.ndarray) -> int:
+    """GNSS height (ft) from a TC 20-22 airborne-position message.
+
+    TC 20-22 reports GNSS height above the WGS-84 ellipsoid, not barometric
+    altitude: the same 12-bit field (bits 41-52) is a plain unsigned value in
+    *metres* with no Q bit (ICAO Doc 9871). Returned in feet to match the
+    barometric decoder.
+    """
+    return int(round(_bits_to_int(bits[40:52]) * 3.28084))
 
 
 # --------------------------------------------------------------------------- #
@@ -287,8 +298,11 @@ def decode(hexstr: str) -> AdsbMessage:
     tc = msg.type_code
     if 1 <= tc <= 4:
         msg.callsign = decode_callsign(bits)
-    elif 9 <= tc <= 18 or 20 <= tc <= 22:
+    elif 9 <= tc <= 18:
         msg.altitude_ft = decode_altitude(bits)
+        msg.cpr_format = int(bits[53])
+    elif 20 <= tc <= 22:
+        msg.altitude_ft = decode_gnss_height(bits)
         msg.cpr_format = int(bits[53])
     elif tc == 19:
         msg.velocity = decode_velocity(bits)
@@ -323,18 +337,31 @@ def modulate_frame(hexstr: str, noise_db: float | None = None,
 
 
 def _preamble_score(mag: np.ndarray, i: int) -> bool:
-    """dump1090-style preamble check at sample offset i."""
+    """dump1090-style preamble check at sample offset i.
+
+    Relational checks confirm the pulse/quiet shape (pulses at 0, 1.0, 3.5,
+    4.5 us each louder than their surroundings); absolute checks require the
+    inter-pulse gap (samples 4-5) and the run-in to the first data bit
+    (samples 11-14) to sit below 2/3 of the average pulse level. Half-chips
+    adjacent to pulse edges (1, 3, 8, 10, 15) deliberately get no absolute
+    threshold: band-limiting and resampling smear pulse energy into them, and
+    sample 15 always catches the leading edge of the first data bit (DF17/18
+    starts with a 1), so thresholding them rejects perfectly decodable frames.
+    """
     if i + PREAMBLE_LEN >= mag.size:
         return False
-    # The four pulses (high half-chips) must dominate the known-quiet half-chips.
-    high = (mag[i], mag[i + 2], mag[i + 7], mag[i + 9])
-    high_min = min(high)
-    if high_min <= 0:
+    m = mag
+    if not (m[i] > m[i + 1] and m[i + 1] < m[i + 2] and m[i + 2] > m[i + 3]
+            and m[i + 3] < m[i] and m[i + 4] < m[i] and m[i + 5] < m[i]
+            and m[i + 6] < m[i] and m[i + 7] > m[i + 8] and m[i + 8] < m[i + 9]
+            and m[i + 9] > m[i + 6]):
         return False
-    # Quiet positions between/around the pulses.
-    quiet_idx = (1, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15)
-    quiet_max = max(mag[i + q] for q in quiet_idx)
-    return quiet_max < 0.5 * high_min
+    high = (m[i] + m[i + 2] + m[i + 7] + m[i + 9]) / 6.0
+    if m[i + 4] >= high or m[i + 5] >= high:
+        return False
+    if m[i + 11] >= high or m[i + 12] >= high or m[i + 13] >= high or m[i + 14] >= high:
+        return False
+    return True
 
 
 def find_preambles(mag: np.ndarray) -> list[int]:
@@ -364,35 +391,167 @@ def demod_bits(mag: np.ndarray, start: int, nbits: int = LONG_FRAME_BITS) -> np.
     return bits
 
 
-def resample_to_adsb_rate(iq: np.ndarray, fs: float) -> np.ndarray:
-    """Resample IQ to exactly 2 MS/s so a bit is exactly two samples.
+def demod_bits_soft(mag: np.ndarray, start: int,
+                    nbits: int = LONG_FRAME_BITS) -> tuple[np.ndarray, np.ndarray]:
+    """Like ``demod_bits`` but also returns per-bit confidence.
 
-    The whole demodulator assumes ``SAMPLES_PER_BIT`` samples per bit at
-    ``ADSB_RATE``. A capture made at any other rate (e.g. this repo's 2.048 MS/s
-    default) must be resampled first, or every frame silently fails to decode.
-    Linear interpolation is plenty for the on/off PPM envelope.
+    Confidence is the margin of the PPM decision, ``|first half - second
+    half|`` -- a bit whose two halves carry nearly equal energy was a coin
+    flip and is the first candidate for CRC-guided repair.
     """
-    if abs(fs - ADSB_RATE) < 1.0:
-        return np.asarray(iq)
-    iq = np.asarray(iq)
-    n_out = int(round(iq.size * ADSB_RATE / fs))
-    x_old = np.arange(iq.size)
-    x_new = np.linspace(0, iq.size - 1, n_out)
-    re = np.interp(x_new, x_old, iq.real)
-    im = np.interp(x_new, x_old, iq.imag)
-    return (re + 1j * im).astype(np.complex64)
+    data = start + PREAMBLE_LEN
+    pairs = mag[data: data + 2 * nbits].reshape(nbits, 2)
+    bits = (pairs[:, 0] > pairs[:, 1]).astype(np.uint8)
+    return bits, np.abs(pairs[:, 0] - pairs[:, 1])
 
 
-def process_iq(iq: np.ndarray, fs: float = ADSB_RATE) -> list[AdsbMessage]:
-    """Full receiver: (resample to 2 MS/s) -> magnitude -> preamble -> demod -> CRC -> decode."""
-    iq = resample_to_adsb_rate(iq, fs)
-    mag = np.abs(np.asarray(iq))
+def _crc_repair(bits: np.ndarray, confidence: np.ndarray,
+                n_weakest: int = 8) -> np.ndarray | None:
+    """Soft-decision repair: flip up to two of the weakest bits until CRC passes.
+
+    Demodulating a fractional-rate capture leaves the occasional marginal bit
+    even at the best timing offset (interpolation splits a pulse's energy
+    almost evenly across the two halves). Those bits are exactly the ones
+    with the smallest decision margin, so trying single and pair flips over
+    the ``n_weakest`` of them recovers the frame -- the same trick dump1090
+    uses. Restricting the search keeps a genuinely damaged frame rejected:
+    ~37 trials against a 24-bit CRC leaves negligible false-accept odds.
+    """
+    from itertools import combinations
+
+    weakest = np.argsort(confidence)[:n_weakest]
+    for flips in list(combinations(weakest, 1)) + list(combinations(weakest, 2)):
+        repaired = bits.copy()
+        for i in flips:
+            repaired[i] ^= 1
+        if downlink_format(repaired) in (17, 18) and crc_ok(repaired):
+            return repaired
+    return None
+
+
+def _decode_halfchip_envelope(mag: np.ndarray) -> list[AdsbMessage]:
+    """Decode every CRC-valid DF17/18 frame from a half-chip-rate (2 MS/s) envelope."""
     messages = []
     for off in find_preambles(mag):
         bits = demod_bits(mag, off, LONG_FRAME_BITS)
         if downlink_format(bits) in (17, 18) and crc_ok(bits):
             messages.append(decode(bits_to_hex(bits)))
     return messages
+
+
+def _preamble_mask(win: np.ndarray, L: int) -> np.ndarray:
+    """Vectorized ``_preamble_score`` over every start offset of ``win``.
+
+    ``win[t + k*L]`` is half-chip ``k`` of a candidate frame starting at
+    offset ``t`` (``L`` fine samples per half-chip; ``L=1`` is the plain
+    half-chip envelope). Returns the offsets where a full frame fits and the
+    preamble checks pass -- the same conditions as ``_preamble_score``, which
+    re-confirms each candidate so the two can't silently drift apart.
+    """
+    M = win.size - (PREAMBLE_LEN + LONG_FRAME_SAMPLES - 1) * L
+    if M <= 0:
+        return np.empty(0, dtype=int)
+    a = [win[k * L: k * L + M] for k in range(PREAMBLE_LEN)]
+    mask = ((a[0] > a[1]) & (a[1] < a[2]) & (a[2] > a[3]) & (a[3] < a[0])
+            & (a[4] < a[0]) & (a[5] < a[0]) & (a[6] < a[0])
+            & (a[7] > a[8]) & (a[8] < a[9]) & (a[9] > a[6]))
+    high = (a[0] + a[2] + a[7] + a[9]) / 6.0
+    mask &= ((a[4] < high) & (a[5] < high)
+             & (a[11] < high) & (a[12] < high) & (a[13] < high) & (a[14] < high))
+    return np.flatnonzero(mask)
+
+
+def _decode_resampled_block(mag: np.ndarray, fs: float,
+                            oversample: int) -> list[tuple[int, AdsbMessage]]:
+    """Fine-timing search over one block; returns ``(fine_offset, message)``.
+
+    The demodulator wants one envelope value per 0.5 us half-chip, aligned to
+    the chip boundaries. Simply interpolating the capture onto a 0.5 us grid
+    does *not* achieve that: a 2.048 MS/s input grid beats against the
+    half-chips with a ~21 us period, so point samples smear pulse energy into
+    the wrong bit half, and the grid's constant sub-half-chip misalignment
+    can't be corrected after the fact. Instead this (1) interpolates the
+    envelope onto a fine grid of ``oversample`` points per half-chip,
+    (2) box-car integrates every possible 0.5 us window (a sliding matched
+    filter for the rectangular PPM chips), and (3) searches *every fine
+    offset* for a preamble, so each frame is demodulated on a half-chip grid
+    locked to its own measured timing (to 1/oversample of a half-chip). CRC
+    keeps false positives out.
+    """
+    L = oversample
+    half_chip = fs / ADSB_RATE                      # input samples per half-chip
+    n_fine = int(mag.size / half_chip) * L
+    if n_fine < L:
+        return []
+    fine_t = np.arange(n_fine) * (half_chip / L)
+    fine = np.interp(fine_t, np.arange(mag.size), mag)
+    # Sliding half-chip integral: win[t] = mean of fine[t : t + L].
+    c = np.concatenate([[0.0], np.cumsum(fine)])
+    win = (c[L:] - c[:-L]) / L
+
+    frame_len = (PREAMBLE_LEN + LONG_FRAME_SAMPLES) * L
+    found = []
+    next_t = 0
+    for t in _preamble_mask(win, L):
+        if t < next_t:
+            continue
+        halfchips = win[t: t + frame_len: L]
+        if not _preamble_score(halfchips, 0):
+            continue
+        bits, conf = demod_bits_soft(halfchips, 0, LONG_FRAME_BITS)
+        if not (downlink_format(bits) in (17, 18) and crc_ok(bits)):
+            bits = _crc_repair(bits, conf)
+            if bits is None:
+                continue
+        found.append((int(t), decode(bits_to_hex(bits))))
+        next_t = t + frame_len   # skip the other fine offsets of this frame
+    return found
+
+
+def _decode_resampled(mag: np.ndarray, fs: float, oversample: int = 16,
+                      chunk: int = 1 << 18) -> list[AdsbMessage]:
+    """Decode a capture at any sample rate via the fine-timing search, chunked.
+
+    The search materializes a fine grid of ``oversample`` points per half-chip
+    (plus its cumulative sum and sliding-window integrals), so running it over
+    a whole multi-second capture at once would cost gigabytes. Instead the
+    capture is processed in ``chunk``-input-sample blocks (~100 MB of
+    transient arrays at the defaults), each extended by one frame's worth of
+    overlap so a frame straddling a block boundary is still seen whole; a
+    frame decoded in both a block and the next block's overlap is dropped by
+    its absolute position (two genuinely distinct frames can't carry the same
+    bits within one 120 us frame span).
+    """
+    mag = np.asarray(mag, dtype=float)
+    half_chip = fs / ADSB_RATE
+    # Input samples spanned by one preamble + long frame (plus a margin for
+    # interpolation/quantization at the edges).
+    frame_in = int(np.ceil((PREAMBLE_LEN + LONG_FRAME_SAMPLES) * half_chip)) + 2
+    fine_step = half_chip / oversample
+    messages: list[AdsbMessage] = []
+    accepted: list[tuple[float, str]] = []   # (absolute input position, hex)
+    for start in range(0, max(mag.size - frame_in, 0) + 1, chunk):
+        block = mag[start: start + chunk + frame_in]
+        for t, msg in _decode_resampled_block(block, fs, oversample):
+            pos = start + t * fine_step
+            if any(h == msg.hex and abs(pos - p) < frame_in for p, h in accepted):
+                continue   # the same frame, found again in an overlap region
+            accepted.append((pos, msg.hex))
+            messages.append(msg)
+    return messages
+
+
+def process_iq(iq: np.ndarray, fs: float = ADSB_RATE) -> list[AdsbMessage]:
+    """Full receiver: magnitude -> preamble search -> PPM demod -> CRC -> decode.
+
+    At exactly 2 MS/s the envelope already has one sample per half-chip; any
+    other rate (e.g. this repo's 2.048 MS/s capture default) goes through the
+    fine-timing search in ``_decode_resampled``.
+    """
+    mag = np.abs(np.asarray(iq))
+    if abs(fs - ADSB_RATE) < 1.0:
+        return _decode_halfchip_envelope(mag)
+    return _decode_resampled(mag, fs)
 
 
 # --------------------------------------------------------------------------- #

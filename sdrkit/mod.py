@@ -234,7 +234,8 @@ def fractional_delay(x: np.ndarray, delay: float) -> np.ndarray:
 
     Used to give the timing-recovery loops a non-integer sampling offset to lock
     onto. Implemented as a windowed-sinc fractional-delay FIR so the band-limited
-    waveform is resampled accurately (not just linearly).
+    waveform is resampled accurately (not just linearly). A negative ``delay``
+    advances the signal (leading samples drop off, zeros pad the tail).
     """
     x = np.asarray(x, dtype=np.complex128)
     n_int = int(np.floor(delay))
@@ -247,4 +248,6 @@ def fractional_delay(x: np.ndarray, delay: float) -> np.ndarray:
     y = np.convolve(x, h, mode="same")
     if n_int > 0:
         y = np.concatenate([np.zeros(n_int, dtype=np.complex128), y])[: x.size]
+    elif n_int < 0:
+        y = np.concatenate([y[-n_int:], np.zeros(-n_int, dtype=np.complex128)])
     return y

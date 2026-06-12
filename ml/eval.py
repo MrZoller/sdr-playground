@@ -96,7 +96,8 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     import torch
-    classes = torch.load(args.checkpoint, map_location="cpu", weights_only=False)["classes"]
+    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    classes = ckpt["classes"]
 
     if args.dataset == "synthetic":
         from ml.datasets import SyntheticModulationDataset
@@ -106,7 +107,19 @@ def main(argv=None) -> int:
         snrs = ds.snrs()
     else:
         from ml.datasets import ArrayIQDataset, load_radioml
+        from ml.train import _split
         frames, labels, snrs, classes = load_radioml(args.data)
+        # train.py trained on a split of this very file, so evaluating all of
+        # it would score the model mostly on its own training frames. Rebuild
+        # the held-out indices from the split metadata in the checkpoint.
+        split = ckpt.get("split")
+        if split is None:
+            raise SystemExit(
+                "checkpoint has no train/val split metadata; evaluating this "
+                "RadioML file would include the frames the model was trained "
+                "on. Re-train with the current ml.train to record the split.")
+        _, val_idx = _split(len(frames), split["val_frac"], split["seed"])
+        frames, labels, snrs = frames[val_idx], labels[val_idx], snrs[val_idx]
         ds = ArrayIQDataset(frames, labels, snrs)
 
     y_pred, y_true = evaluate(args.checkpoint, ds, classes, device=args.device)

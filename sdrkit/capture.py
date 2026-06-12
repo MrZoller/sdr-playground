@@ -73,7 +73,8 @@ def _meta_path(path: str) -> str:
 
 def save_cf32(path: str, iq: np.ndarray, meta: CaptureMeta | None = None) -> None:
     """Save complex IQ as interleaved little-endian float32 (.cf32) + sidecar."""
-    iq = np.asarray(iq, dtype=np.complex64)
+    # Contiguity matters: .view() rejects a strided array (e.g. iq[::2]).
+    iq = np.ascontiguousarray(iq, dtype=np.complex64)
     # Interleave I, Q -> [I0, Q0, I1, Q1, ...] as float32.
     interleaved = iq.view(np.float32)  # complex64 viewed as float32 pairs
     interleaved.astype("<f4").tofile(path)
@@ -190,14 +191,20 @@ class RtlSdrSource:
             ) from exc
 
         sdr = RtlSdr(device_index=self.device_index)
-        sdr.sample_rate = self.sample_rate
-        sdr.center_freq = self.center_freq
-        if self.freq_correction_ppm is not None:
-            sdr.freq_correction = self.freq_correction_ppm
-        if self.gain == "auto":
-            sdr.gain = "auto"
-        else:
-            sdr.gain = float(self.gain)
+        try:
+            sdr.sample_rate = self.sample_rate
+            sdr.center_freq = self.center_freq
+            if self.freq_correction_ppm is not None:
+                sdr.freq_correction = self.freq_correction_ppm
+            if self.gain == "auto":
+                sdr.gain = "auto"
+            else:
+                sdr.gain = float(self.gain)
+        except Exception:
+            # Configuration failed after the USB device was claimed; release it
+            # rather than leaving it held until garbage collection.
+            sdr.close()
+            raise
         self._sdr = sdr
         return self
 

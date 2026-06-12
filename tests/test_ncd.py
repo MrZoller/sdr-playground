@@ -103,3 +103,12 @@ def test_remap_predictions_reorders_and_drops_unknown():
     out = remap_predictions(cnn_pred, ckpt_classes, local_classes)
     # WBFM->0, BPSK->1, QAM16->-1 (absent), BPSK->1.
     assert out.tolist() == [0, 1, -1, 1]
+
+
+def test_knn_vote_tie_goes_to_nearest_not_lowest_class():
+    """A tied vote must fall back to the nearest neighbor's label;
+    bincount().argmax() alone would always pick the lowest class index."""
+    from ml.ncd_baseline import _knn_vote
+    assert _knn_vote(np.array([2, 1, 0])) == 2      # 1-1-1 tie -> nearest wins
+    assert _knn_vote(np.array([1, 2, 2])) == 2      # clear majority still wins
+    assert _knn_vote(np.array([3, 1, 1, 3])) == 3   # 2-2 tie -> nearest wins

@@ -125,3 +125,36 @@ def test_drain_waits_for_residual_not_just_queue():
     t = time.perf_counter()
     player.drain(poll=0.005, timeout=0.05)  # never drains here (no callbacks)
     assert time.perf_counter() - t >= 0.04  # waited rather than returning at once
+
+
+def test_queued_player_fills_all_channels():
+    """With channels=2 every channel must be written: sounddevice leaves the
+    buffer contents undefined, so an untouched channel would play garbage."""
+    player = QueuedPlayer(_FakeSD(), samplerate=32_000, channels=2)
+    player.put(np.arange(100, dtype=np.float32))
+    buf = np.full((256, 2), np.nan, dtype=np.float32)
+    player._stream.callback(buf, 256, None, None)
+    for ch in range(2):
+        assert np.array_equal(buf[:100, ch], np.arange(100, dtype=np.float32))
+        assert np.all(buf[100:, ch] == 0.0)
+
+
+def test_wav_recorder_streams_incrementally(tmp_path):
+    """Live --wav streams chunks to disk as they arrive (constant memory) and
+    tolerates a producer write racing past close()."""
+    import wave
+    from apps.fm_radio import _WavRecorder
+
+    path = str(tmp_path / "rec.wav")
+    rec = _WavRecorder(path, 32_000)
+    rec.write(np.full(100, 0.5, dtype=np.float32))
+    rec.write(np.full(50, -0.25, dtype=np.float32))
+    assert rec.seconds == pytest.approx(150 / 32_000)
+    rec.close()
+    rec.write(np.ones(10, dtype=np.float32))  # after close: dropped, no crash
+    with wave.open(path) as w:
+        assert w.getnchannels() == 1 and w.getframerate() == 32_000
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+    assert data.size == 150
+    assert data[0] == int(0.5 * 32767)
+    assert data[100] == int(-0.25 * 32767)
